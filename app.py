@@ -12,13 +12,6 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from dataset_generator import generate_dataset
-from file_parsers import (
-    DocumentRecord,
-    create_zip_bundle_from_directory,
-    load_directory_dataset,
-    parse_uploaded_files,
-)
 from ir_indexes import (
     build_phrase_indexes,
     extract_token_context,
@@ -26,9 +19,13 @@ from ir_indexes import (
     suggest_sample_phrases,
 )
 from ir_preprocessing import (
+    DocumentRecord,
     PreprocessConfig,
     build_inverted_index,
     compare_stemming_vs_lemmatization,
+    create_zip_bundle_from_directory,
+    load_directory_dataset,
+    parse_uploaded_files,
     preprocess_text,
     tfidf_search,
     trace_preprocessing,
@@ -62,8 +59,6 @@ def _corpus_fingerprint(docs: list[DocumentRecord]) -> str:
 
 @st.cache_data(max_entries=8, show_spinner=False)
 def _cached_bundled_dataset() -> list[DocumentRecord]:
-    if not DATASET_DIR.exists() or len(list(DATASET_DIR.iterdir())) < 50:
-        generate_dataset(DATASET_DIR)
     return load_directory_dataset(DATASET_DIR)
 
 
@@ -135,8 +130,6 @@ def _cached_tolerant_engine(
 
 @st.cache_data(max_entries=4, show_spinner=False)
 def _cached_bundled_zip() -> bytes:
-    if not DATASET_DIR.exists() or len(list(DATASET_DIR.iterdir())) < 50:
-        generate_dataset(DATASET_DIR)
     return create_zip_bundle_from_directory(DATASET_DIR)
 
 
@@ -294,8 +287,17 @@ active_config = PreprocessConfig(
 
 if not active_docs:
     st.title("End-to-end Information Retrieval system", anchor=False)
-    st.error("No readable text could be extracted from the uploaded files. Upload valid files or reset to the bundled 55-document dataset.")
-    if st.button("Reset to bundled 55-doc dataset", type="primary", icon=":material/restart_alt:", key="empty_reset_btn"):
+    st.warning("No documents loaded yet. Upload files in the sidebar or below to start.")
+    fallback_files = st.file_uploader(
+        "Upload dataset or document collection",
+        type=UPLOAD_TYPES,
+        accept_multiple_files=True,
+        key=f"corpus_uploader_fallback_{st.session_state['uploader_nonce']}",
+    )
+    if fallback_files:
+        st.session_state[main_uploader_key] = fallback_files
+        st.rerun()
+    if bundled_docs and st.button("Reset to bundled 55-doc dataset", type="primary", icon=":material/restart_alt:", key="empty_reset_btn"):
         st.session_state["uploader_nonce"] += 1
         st.rerun()
     st.stop()

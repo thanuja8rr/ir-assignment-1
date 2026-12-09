@@ -10,12 +10,10 @@
 ```text
 ir-assignment-dec13/
 ├── app.py                     # Main Streamlit interactive front-end application
-├── file_parsers.py            # Multi-format parser (.txt, .pdf, .docx, .xlsx, .csv, .md, .json, .zip)
-├── ir_preprocessing.py        # Tokenization, lowercasing, hyphen handling, stop words, Porter stemmer, lemmatizer, inverted index, TF-IDF
+├── ir_preprocessing.py        # Multi-format file upload parsers, tokenization, lowercasing, hyphen handling, stop words, Porter stemmer, lemmatizer, inverted index, TF-IDF
 ├── ir_indexes.py              # Biword index, Positional index, proximity search, false positive detector
 ├── ir_trees.py                # Binary Search Tree (BST) and B-Tree dictionary implementations & benchmarks
 ├── ir_tolerant.py             # Wildcard (Permuterm & K-Gram), Levenshtein Edit Distance, Spelling & Soundex Phonetic retrieval
-├── dataset_generator.py       # Generates the 55-document multi-format dataset
 ├── dataset/                   # 55 multi-format documents (15 .txt, 10 .pdf, 10 .docx, 10 .xlsx, 10 .csv)
 ├── tests/test_ir_system.py    # Unit tests and Streamlit AppTest integration tests
 ├── .streamlit/config.toml     # Streamlit theme configuration
@@ -41,7 +39,7 @@ ir-assignment-dec13/
    ```bash
    pip install -r requirements.txt
    ```
-   > **Offline / Minimal Environment Note:** `file_parsers.py` includes built-in pure-Python fallbacks for `.xlsx` and `.pdf`, and all NLP/IR modules (`PorterStemmer`, `MorphologicalLemmatizer`, `BTree`, `BinarySearchTree`, `PermutermIndex`, `KGramIndex`, `SoundexIndex`, `levenshtein_distance`) are pure Python with zero external corpus downloads required.
+   > **Offline / Minimal Environment Note:** `ir_preprocessing.py` includes built-in pure-Python fallbacks for `.xlsx` and `.pdf`, and all NLP/IR modules (`PorterStemmer`, `MorphologicalLemmatizer`, `BTree`, `BinarySearchTree`, `PermutermIndex`, `KGramIndex`, `SoundexIndex`, `levenshtein_distance`) are pure Python with zero external corpus downloads required.
 
 ---
 
