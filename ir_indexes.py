@@ -6,7 +6,8 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass
 
-from ir_preprocessing import DocumentRecord, PreprocessConfig, preprocess_text
+from file_parsers import DocumentRecord
+from ir_preprocessing import PreprocessConfig, preprocess_text
 
 
 @dataclass

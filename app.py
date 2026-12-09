@@ -12,6 +12,12 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+from file_parsers import (
+    DocumentRecord,
+    create_zip_bundle_from_directory,
+    load_directory_dataset,
+    parse_uploaded_files,
+)
 from ir_indexes import (
     build_phrase_indexes,
     extract_token_context,
@@ -19,13 +25,9 @@ from ir_indexes import (
     suggest_sample_phrases,
 )
 from ir_preprocessing import (
-    DocumentRecord,
     PreprocessConfig,
     build_inverted_index,
     compare_stemming_vs_lemmatization,
-    create_zip_bundle_from_directory,
-    load_directory_dataset,
-    parse_uploaded_files,
     preprocess_text,
     tfidf_search,
     trace_preprocessing,

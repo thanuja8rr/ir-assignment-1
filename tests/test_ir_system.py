@@ -10,13 +10,12 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
+from file_parsers import load_directory_dataset, parse_uploaded_files
 from ir_indexes import build_phrase_indexes, find_biword_false_positives
 from ir_preprocessing import (
     PreprocessConfig,
     build_inverted_index,
     compare_stemming_vs_lemmatization,
-    load_directory_dataset,
-    parse_uploaded_files,
     tfidf_search,
     trace_preprocessing,
 )

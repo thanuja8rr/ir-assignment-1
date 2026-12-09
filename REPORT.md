@@ -13,7 +13,8 @@ The system is implemented as a fully interactive, self-contained **Streamlit** a
 | Module | Responsibility |
 |---|---|
 | `app.py` | Complete Streamlit UI across 6 tabs: Dataset Upload & End-to-End Search, Preprocessing & Stem vs Lemma, Phrase Queries, Dictionary Trees (BST vs B-Tree), Tolerant Retrieval, and Compulsory Inference & Discussion. |
-| `ir_preprocessing.py` | Multi-format document ingestion (`.txt`, `.pdf`, `.docx`, `.xlsx`, `.csv`, `.tsv`, `.md`, `.json`, `.html`, `.xml`, `.zip`), raw tokenization, lowercasing, configurable hyphen handling (`split`, `join`, `keep`, `both`), stop word removal, pure-Python Porter Stemmer, dictionary-backed Morphological Lemmatizer, Inverted Index creation, TF-IDF vector space ranking, and Stemming vs Lemmatization evaluation. |
+| `file_parsers.py` | Multi-format document ingestion (`.txt`, `.pdf`, `.docx`, `.xlsx`, `.csv`, `.tsv`, `.md`, `.json`, `.html`, `.xml`, `.zip`), with pure-Python standard-library fallbacks for `.xlsx` and `.pdf`. |
+| `ir_preprocessing.py` | Implements raw tokenization, lowercasing, configurable hyphen handling (`split`, `join`, `keep`, `both`), stop word removal, pure-Python Porter Stemmer, dictionary-backed Morphological Lemmatizer, Inverted Index creation, TF-IDF vector space ranking, and Stemming vs Lemmatization evaluation. |
 | `ir_indexes.py` | Implements Biword Index, Positional Index, proximity (`NEAR/k`) queries, context snippet extraction, and automatic Biword False Positive detection. |
 | `ir_trees.py` | Implements iterative Binary Search Tree (BST) and balanced multi-way B-Tree (`t` configurable) with nanosecond-resolution timing benchmarks for query search time and full retrieval time. |
 | `ir_tolerant.py` | Implements all 5 tolerant retrieval methods: Permuterm Wildcard Index, K-Gram Index, Levenshtein Edit Distance (+ DP matrix), K-Gram + Edit Distance Spelling Correction, and Soundex Phonetic Correction. |
