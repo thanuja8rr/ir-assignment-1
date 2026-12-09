@@ -1,0 +1,7 @@
+Title: Positional Index Structures and Proximity Search
+
+A positional index augments each document entry in a postings list with the exact integer offsets where the term occurs.
+
+During phrase query evaluation, the retrieval engine verifies that consecutive query terms appear at adjacent offsets.
+
+Positional indexes also support proximity operators such as finding information within five words of retrieval.

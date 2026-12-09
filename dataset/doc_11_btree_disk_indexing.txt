@@ -1,0 +1,7 @@
+Title: B-Tree Indexing and Balanced Multi-Way Search
+
+A b-tree generalizes binary search trees by allowing each internal node to hold multiple sorted keys and child branches.
+
+Because b-tree height grows logarithmically with base equal to the branching factor, query search time remains predictable.
+
+Database engines and large-scale search dictionaries favor b-trees to minimize node traversals and disk page reads.

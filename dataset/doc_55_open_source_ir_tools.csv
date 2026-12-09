@@ -1,0 +1,5 @@
+Tool,Language,Capabilities
+Apache Lucene,Java,"High-performance inverted index, positional search, and BM25"
+Whoosh,Python,Pure-Python full-text indexing and wildcard query engine
+FAISS,C++/Python,Billion-scale dense vector similarity search with GPU acceleration
+Streamlit,Python,Interactive web front end for end-to-end IR experimentation

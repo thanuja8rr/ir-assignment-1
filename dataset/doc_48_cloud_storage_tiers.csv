@@ -1,0 +1,4 @@
+Tier,Latency,Cost_Profile,IR_Use_Case
+NVMe SSD,Microseconds,High,Active inverted index and B-tree dictionary nodes
+Standard SSD,Milliseconds,Medium,Stored document snippets and positional postings
+Object Storage,Tens of ms,Low,Cold archival datasets and raw PDF collections

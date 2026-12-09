@@ -1,0 +1,7 @@
+Title: Levenshtein Edit Distance for Spelling Correction
+
+Edit distance quantifies the minimum number of character insertions, deletions, and substitutions between two strings.
+
+Dynamic programming computes Levenshtein distance efficiently to correct misspelled queries like algoritm or retreival.
+
+Combining k-gram candidate generation with edit distance ranking accelerates real-time spelling correction.

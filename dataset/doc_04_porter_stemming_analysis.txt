@@ -1,0 +1,7 @@
+Title: Porter Stemming Algorithm and Over-Stemming Tradeoffs
+
+The Porter stemming algorithm strips common suffixes such as -ing, -ed, -tion, and -ize using five sequential rule phases.
+
+While stemming reduces vocabulary size, aggressive stripping causes false conflation: university, universal, and universe collapse to the same stem.
+
+Similarly, organization and organic share a stem even though their domain meanings diverge in business and chemistry articles.

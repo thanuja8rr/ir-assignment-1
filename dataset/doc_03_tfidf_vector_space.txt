@@ -1,0 +1,7 @@
+Title: TF-IDF Weighting and Cosine Similarity Ranking
+
+The tf-idf weighting scheme balances local term frequency against inverse document frequency to rank relevant documents.
+
+By representing queries and documents as vectors in a high-dimensional space, cosine similarity measures angular proximity.
+
+Better weighting formulas and sublinear scaling consistently produce better retrieval precision on large-scale corpora.

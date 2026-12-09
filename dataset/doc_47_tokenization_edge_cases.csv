@@ -1,0 +1,5 @@
+Input_Text,Tokenization_Challenge,Normalized_Output
+state-of-the-art,Multi-hyphen compound,state of the art or stateoftheart
+U.S.A. / Ph.D.,Acronyms with periods,usa / phd normalized consistently
+O'Reilly / don't,Apostrophes and clitics,oreilly / do not or dont
+C++ / C#,Programming symbols,Special handling preserves domain tokens

@@ -1,0 +1,4 @@
+Test_Type,Scope,Verification_Goal
+Unit Test,Single Function,"Verifies Porter stemmer, edit distance, and B-tree split invariants"
+Integration Test,Pipeline,Validates end-to-end document ingestion through query ranking
+Regression Test,Full Suite,Ensures new optimizations preserve retrieval precision and recall

@@ -1,0 +1,7 @@
+Title: Boolean Retrieval and Term-Document Incidence Matrices
+
+Classic boolean retrieval evaluates logical AND, OR, and NOT queries over sparse term-document incidence matrices.
+
+Because dense matrices waste memory on high-dimensional collections, search engines store sorted postings lists instead.
+
+University libraries adopted early boolean search engines before ranked vector space models became universal.

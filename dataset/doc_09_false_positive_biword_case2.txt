@@ -1,0 +1,7 @@
+Title: Enterprise Search Pipelines and Document Management
+
+Advances in information retrieval enable fast discovery across technical manuals and corporate knowledge bases.
+
+Every enterprise retrieval system must balance index freshness, latency, and fault-tolerant storage.
+
+This article discusses information retrieval and a retrieval system independently without using the combined phrase.

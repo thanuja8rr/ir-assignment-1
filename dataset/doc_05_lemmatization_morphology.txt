@@ -1,0 +1,7 @@
+Title: Dictionary-Based Lemmatization and Irregular Morphology
+
+Lemmatization maps inflected words to their canonical dictionary lemma using vocabulary lookup and morphological rules.
+
+Irregular forms such as indices to index, matrices to matrix, children to child, and mice to mouse are resolved cleanly.
+
+Unlike crude stemming, lemmatization preserves the distinction between policy and police or operating and opera.

@@ -1,0 +1,5 @@
+Protocol,Layer,Purpose
+TCP,Transport,Reliable ordered byte-stream delivery with congestion control
+HTTP/2,Application,Multiplexed binary framing for low-latency web search APIs
+DNS,Application,Hierarchical distributed lookup mapping hostnames to IP addresses
+QUIC,Transport,Encrypted UDP-based transport reducing connection handshake latency

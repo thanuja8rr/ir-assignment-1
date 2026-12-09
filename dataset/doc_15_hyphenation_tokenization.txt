@@ -1,0 +1,7 @@
+Title: Hyphen Handling and Compound Token Normalization
+
+State-of-the-art search engines must decide whether hyphenated compounds stay intact, split, or join together.
+
+Splitting on hyphens turns e-commerce and real-time into individual tokens, improving recall for partial queries.
+
+Consistent hyphen handling across indexing and query parsing prevents mismatch between full-text and phrase queries.

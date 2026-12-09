@@ -1,0 +1,7 @@
+Title: Evaluating Biword Splits in Modern AI Systems
+
+Modern machine learning pipelines require careful feature engineering and clean validation splits before deployment.
+
+Separately, supervised learning algorithms optimize objective functions over labeled training batches.
+
+Notice that this document contains machine learning and learning algorithms separately, never the three-word phrase.

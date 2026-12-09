@@ -1,0 +1,7 @@
+Title: Soundex Phonetic Hashing for Tolerant Retrieval
+
+Phonetic correction algorithms map words that sound alike to identical alphanumeric codes for tolerant retrieval.
+
+The Soundex algorithm retains the leading letter and encodes remaining consonants into six phonetic digit groups.
+
+Users searching for names or misspelled terms like algorythm or informashun still retrieve relevant records.

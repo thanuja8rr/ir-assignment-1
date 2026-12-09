@@ -1,0 +1,4 @@
+Principle,Policy_Area,Implementation
+Fairness,Algorithmic Bias,Audit search ranking outputs across demographic groups
+Transparency,Explainability,"Display matched terms, scores, and intermediate retrieval steps"
+Privacy,Data Governance,Enforce access controls and audit police vs policy distinctions

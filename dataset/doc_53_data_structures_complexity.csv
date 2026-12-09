@@ -1,0 +1,4 @@
+Structure,Insert,Search,Notes
+Binary Search Tree,O(h),O(h),"Height h equals log V when balanced, V when skewed"
+B-Tree,O(t log_t V),O(t log_t V),Guaranteed balanced height for reliable query search time
+Trie,O(L),O(L),Prefix tree proportional to word length L

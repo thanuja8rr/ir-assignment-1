@@ -1,0 +1,7 @@
+Title: Biword Indexing for Two-Word Phrase Search
+
+A biword index treats every consecutive pair of normalized tokens in a document as a single composite vocabulary entry.
+
+For two-word phrases, biword indexing returns exact matches quickly without scanning term positions inside postings.
+
+However, longer phrases like machine learning algorithms must be decomposed into overlapping biwords, creating false positives.

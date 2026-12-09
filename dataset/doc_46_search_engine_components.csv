@@ -1,0 +1,5 @@
+Component,Role,Details
+Crawler,Content Acquisition,Fetches web pages and respects crawl politeness policies
+Parser,Document Extraction,"Extracts clean text from PDF, Word, Excel, and HTML files"
+Indexer,Index Construction,"Builds inverted, biword, positional, and k-gram indexes"
+Query Processor,Ranking,"Parses queries, corrects typos, and scores matching documents"

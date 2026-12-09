@@ -1,0 +1,5 @@
+Concept,Subsystem,Description
+Virtual Memory,Memory Management,Maps process virtual pages to physical RAM frames via page tables
+Process Scheduling,CPU Scheduler,Allocates time slices fairly across runnable operating system threads
+Page Cache,File System,Caches frequently read B-tree index blocks in memory
+Opera vs Operating,Morphology Note,Lemmatization keeps opera distinct from operating system

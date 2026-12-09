@@ -1,0 +1,7 @@
+Title: Inverted Index Architecture in Information Retrieval
+
+An information retrieval system relies on an inverted index to map dictionary terms to postings lists of document identifiers.
+
+During end-to-end indexing, documents undergo tokenization, lowercasing, stop word removal, hyphen handling, and morphological normalization.
+
+Efficient postings intersection allows real-time boolean query evaluation across millions of full-text documents.

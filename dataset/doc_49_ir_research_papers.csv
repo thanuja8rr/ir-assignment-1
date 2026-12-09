@@ -1,0 +1,6 @@
+Year,Paper_Topic,Contribution
+1975,Vector Space Model,Salton introduced tf-idf weighting and cosine similarity
+1980,Porter Stemmer,Martin Porter published suffix-stripping algorithm for English
+1994,Okapi BM25,Robertson formulated probabilistic length-normalized ranking
+1998,PageRank,Brin and Page ranked web pages using link graph authority
+2018,BERT Reranking,Contextual transformers transformed semantic information retrieval

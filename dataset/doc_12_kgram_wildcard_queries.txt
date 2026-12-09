@@ -1,0 +1,7 @@
+Title: K-Gram Indexes and Wildcard Query Processing
+
+Wildcard queries allow users to search with prefix, suffix, or infix asterisks such as retri* or comp*ter.
+
+A k-gram index breaks dictionary terms into overlapping character sequences padded with boundary dollar markers.
+
+Intersecting postings for k-grams narrows candidate terms before regex post-filtering verifies the exact wildcard pattern.

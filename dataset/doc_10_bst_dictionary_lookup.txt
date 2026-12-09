@@ -1,0 +1,7 @@
+Title: Binary Search Trees for Vocabulary Dictionaries
+
+A binary search tree stores vocabulary terms in sorted key order with left and right child pointers.
+
+Lookup time depends directly on tree height: balanced trees achieve logarithmic search while skewed insertion degrades linearly.
+
+Dynamic updates in streaming search collections frequently alter tree balance unless rotations are performed.
