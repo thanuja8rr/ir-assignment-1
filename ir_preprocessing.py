@@ -756,8 +756,9 @@ def compare_stemming_vs_lemmatization(
         stem_groups[_STEMMER.stem(w)].append(w)
         lemma_groups[_LEMMATIZER.lemmatize(w, known_vocab=raw_words)].append(w)
 
-    # Detect notable over-stemming vs lemmatization examples
+    # Detect notable over-stemming vs lemmatization examples present in the active corpus
     word_examples: list[dict] = []
+    seen_example_words: set[str] = set()
     interesting_words = [
         "university", "universe", "universal",
         "organization", "organic",
@@ -770,7 +771,7 @@ def compare_stemming_vs_lemmatization(
         "general", "generate",
     ]
     for w in interesting_words:
-        if w in raw_words or w in IRREGULAR_LEMMAS:
+        if w in raw_words:
             word_examples.append(
                 {
                     "Surface Word": w,
@@ -778,8 +779,27 @@ def compare_stemming_vs_lemmatization(
                     "Lemma": _LEMMATIZER.lemmatize(w, known_vocab=raw_words),
                 }
             )
+            seen_example_words.add(w)
 
-    # Count distinct over-stemming groups where unrelated roots collapse
+    # Also add corpus-specific words where Porter Stem and Lemma diverge (great for custom uploads)
+    for w in sorted(raw_words):
+        if len(word_examples) >= 18:
+            break
+        if w in seen_example_words or not w.isalpha() or len(w) < 5:
+            continue
+        st_val = _STEMMER.stem(w)
+        lm_val = _LEMMATIZER.lemmatize(w, known_vocab=raw_words)
+        if st_val != lm_val:
+            word_examples.append(
+                {
+                    "Surface Word": w,
+                    "Porter Stem": st_val,
+                    "Lemma": lm_val,
+                }
+            )
+            seen_example_words.add(w)
+
+    # Count over-stemming conflicts where distinct semantic lemmas collapse under Porter Stemmer
     known_conflict_pairs = [
         ("university", "universe"),
         ("university", "universal"),
@@ -792,12 +812,23 @@ def compare_stemming_vs_lemmatization(
     lemma_collisions = 0
     collision_examples: list[str] = []
     for a, b in known_conflict_pairs:
-        if _STEMMER.stem(a) == _STEMMER.stem(b):
-            stem_collisions += 1
-            if a in raw_words and b in raw_words:
+        if a in raw_words and b in raw_words:
+            if _STEMMER.stem(a) == _STEMMER.stem(b):
+                stem_collisions += 1
                 collision_examples.append(f"{a}/{b} -> '{_STEMMER.stem(a)}'")
-        if _LEMMATIZER.lemmatize(a, raw_words) == _LEMMATIZER.lemmatize(b, raw_words):
-            lemma_collisions += 1
+            if _LEMMATIZER.lemmatize(a, raw_words) == _LEMMATIZER.lemmatize(b, raw_words):
+                lemma_collisions += 1
+
+    # Also scan corpus stem groups for additional multi-lemma conflations on custom corpora
+    if stem_collisions == 0:
+        for stem_key, words_in_group in sorted(stem_groups.items()):
+            distinct_lemmas = sorted(
+                {_LEMMATIZER.lemmatize(w, known_vocab=raw_words) for w in words_in_group if len(w) >= 5}
+            )
+            if len(distinct_lemmas) >= 2 and not all(lm.startswith(distinct_lemmas[0][:4]) for lm in distinct_lemmas):
+                stem_collisions += 1
+                if len(collision_examples) < 5:
+                    collision_examples.append(f"{distinct_lemmas[0]}/{distinct_lemmas[1]} -> '{stem_key}'")
 
     # Prepare evaluation queries
     eval_pairs: list[tuple[str, set[int]]] = []
@@ -815,14 +846,45 @@ def compare_stemming_vs_lemmatization(
             if rel:
                 eval_pairs.append((q_text, rel))
 
-    # Fallback if user uploaded a totally unrelated custom dataset
-    if not eval_pairs:
-        top_terms = sorted(
-            indexes["No Normalization (Baseline)"].postings.items(),
-            key=lambda kv: (-len(kv[1]), kv[0]),
-        )[:10]
-        for term, doc_ids in top_terms[:5]:
-            eval_pairs.append((term, set(doc_ids)))
+    # Dynamic multi-term query synthesis if user uploaded a custom-domain dataset
+    if len(eval_pairs) < 4:
+        base_idx = indexes["No Normalization (Baseline)"]
+        eval_pairs = []
+        n_total = max(1, len(docs))
+        candidate_terms = [
+            term
+            for term, d_ids in base_idx.postings.items()
+            if term.isalpha() and len(term) >= 4 and 1 <= len(d_ids) <= max(2, int(0.6 * n_total))
+        ]
+        # Build 2-term queries from representative documents across the corpus
+        step = max(1, len(docs) // 10)
+        seen_qs: set[str] = set()
+        for doc in docs[::step]:
+            doc_toks = [
+                t for t in base_idx.doc_tokens.get(doc.doc_id, [])
+                if t in candidate_terms
+            ]
+            # Pick rarest 2-3 terms in this doc to form a domain query
+            unique_doc_toks = sorted(
+                set(doc_toks),
+                key=lambda t: (len(base_idx.postings[t]), -len(t)),
+            )[:3]
+            if len(unique_doc_toks) >= 2:
+                q_str = " ".join(unique_doc_toks)
+                if q_str not in seen_qs:
+                    seen_qs.add(q_str)
+                    rel = _derive_relevant_docs(docs, unique_doc_toks)
+                    if rel:
+                        eval_pairs.append((q_str, rel))
+            if len(eval_pairs) >= 10:
+                break
+        if not eval_pairs:
+            top_terms = sorted(
+                base_idx.postings.items(),
+                key=lambda kv: (-len(kv[1]), kv[0]),
+            )[:8]
+            for term, doc_ids in top_terms:
+                eval_pairs.append((term, set(doc_ids)))
 
     summary_rows: list[dict] = []
     per_query_rows: list[dict] = []

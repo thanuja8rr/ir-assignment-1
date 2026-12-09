@@ -213,22 +213,43 @@ def find_biword_false_positives(
         ]
     )
 
-    findings: list[dict] = []
-    seen_phrases: set[str] = set()
+    # Auto-mine 3-word candidate phrases from overlapping biwords in the active corpus
+    # so uploaded custom datasets automatically surface any real Biword false positives
+    by_first_word: dict[str, list[tuple[str, list[int]]]] = defaultdict(list)
+    for bw, d_ids in biword_idx.postings.items():
+        parts = bw.split()
+        if len(parts) == 2 and len(d_ids) >= 2:
+            by_first_word[parts[0]].append((parts[1], d_ids))
 
-    # Also auto-mine 3-word phrases from corpus if custom corpus has no hits from defaults
-    for phrase in phrases:
-        q_tokens = preprocess_text(phrase, config)
-        if len(q_tokens) < 3 or phrase in seen_phrases:
+    mined: list[str] = []
+    for bw, d_ids in sorted(biword_idx.postings.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        if len(mined) >= 80:
+            break
+        parts = bw.split()
+        if len(parts) != 2 or len(d_ids) < 2:
             continue
-        seen_phrases.add(phrase)
+        w1, w2 = parts
+        d_set = set(d_ids)
+        for w3, next_ids in by_first_word.get(w2, []):
+            if w3 != w1 and (d_set & set(next_ids)):
+                mined.append(f"{w1} {w2} {w3}")
+                if len(mined) >= 80:
+                    break
+
+    findings: list[dict] = []
+    seen_norm: set[tuple[str, ...]] = set()
+
+    for phrase in phrases + mined:
+        q_tokens = preprocess_text(phrase, config)
+        norm_key = tuple(q_tokens)
+        if len(q_tokens) < 3 or norm_key in seen_norm:
+            continue
+        seen_norm.add(norm_key)
         bw_res = biword_idx.search_phrase(q_tokens)
         pos_res = pos_idx.search_phrase(q_tokens)
         fp_ids = sorted(set(bw_res["doc_ids"]) - set(pos_res["doc_ids"]))
         if fp_ids:
-            fp_docs = [
-                f"Doc {d} ({docs_by_id[d].filename})" for d in fp_ids
-            ]
+            fp_docs = [f"Doc {d} ({docs_by_id[d].filename})" for d in fp_ids]
             findings.append(
                 {
                     "Phrase Query": phrase,
@@ -241,4 +262,24 @@ def find_biword_false_positives(
                     "False Positive IDs": fp_ids,
                 }
             )
+        if len(findings) >= 10:
+            break
     return findings
+
+
+def suggest_sample_phrases(
+    docs_by_id: dict[int, DocumentRecord],
+    biword_idx: BiwordIndex,
+    pos_idx: PositionalIndex,
+    config: PreprocessConfig,
+    limit: int = 5,
+) -> list[str]:
+    """Return representative test phrases from the active corpus (prioritizing false positives)."""
+    fps = find_biword_false_positives(docs_by_id, biword_idx, pos_idx, config)
+    chosen: list[str] = [f["Phrase Query"] for f in fps[:3]]
+    for bw, _ in sorted(biword_idx.postings.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        if len(chosen) >= limit:
+            break
+        if bw not in chosen:
+            chosen.append(bw)
+    return chosen or ["information retrieval"]

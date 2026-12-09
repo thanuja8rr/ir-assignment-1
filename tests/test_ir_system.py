@@ -164,6 +164,36 @@ class TestIRSystem(unittest.TestCase):
         at.selectbox(key="tree_insert_order").set_value("sorted").run()
         self.assertFalse(at.exception)
 
+    def test_custom_tabular_csv_dataset_end_to_end(self) -> None:
+        # Simulate uploading a single multi-row CSV dataset from an unrelated domain (astronomy)
+        rows = ["title,body"]
+        for i in range(1, 16):
+            if i == 5:
+                rows.append(
+                    f"Doc {i},Solar telescopes observe coronal flares. Later orbital flares affect radio telescopes."
+                )
+            else:
+                rows.append(
+                    f"Astronomy Article {i},Deep space telescopes studying galactic nebulae and planetary orbits number {i}."
+                )
+        csv_bytes = "\n".join(rows).encode("utf-8")
+        docs = parse_uploaded_files([("astronomy_dataset.csv", csv_bytes)], tabular_mode="auto")
+        self.assertEqual(len(docs), 15)
+
+        cfg = PreprocessConfig(True, True, "split", "lemmatize")
+        idx = build_inverted_index(docs, cfg)
+        self.assertGreater(idx.vocab_size, 10)
+
+        comp = compare_stemming_vs_lemmatization(docs)
+        self.assertEqual(len(comp["summary"]), 3)
+        self.assertGreater(len(comp["word_examples"]), 0)
+
+        bw, pos = build_phrase_indexes(docs, PreprocessConfig(True, False, "split", "none"))
+        tol = TolerantRetrievalEngine.from_index(build_inverted_index(docs, PreprocessConfig(True, True, "split", "none")), k=2)
+        exp = run_tolerant_experiments(tol)
+        self.assertEqual(len(exp), 9)
+        self.assertGreater(sum(1 for r in exp if r["Docs Retrieved"] > 0), 5)
+
 
 if __name__ == "__main__":
     unittest.main()

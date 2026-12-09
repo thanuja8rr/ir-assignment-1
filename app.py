@@ -13,11 +13,17 @@ import pandas as pd
 import streamlit as st
 
 from dataset_generator import generate_dataset
-from file_parsers import DocumentRecord, load_directory_dataset, parse_uploaded_files
+from file_parsers import (
+    DocumentRecord,
+    create_zip_bundle_from_directory,
+    load_directory_dataset,
+    parse_uploaded_files,
+)
 from ir_indexes import (
     build_phrase_indexes,
     extract_token_context,
     find_biword_false_positives,
+    suggest_sample_phrases,
 )
 from ir_preprocessing import (
     PreprocessConfig,
@@ -29,6 +35,7 @@ from ir_preprocessing import (
 )
 from ir_tolerant import (
     TolerantRetrievalEngine,
+    build_tolerant_queries,
     levenshtein_distance,
     levenshtein_matrix,
     run_tolerant_experiments,
@@ -126,36 +133,107 @@ def _cached_tolerant_engine(
     return TolerantRetrievalEngine.from_index(idx, k=k_val)
 
 
+@st.cache_data(max_entries=4, show_spinner=False)
+def _cached_bundled_zip() -> bytes:
+    if not DATASET_DIR.exists() or len(list(DATASET_DIR.iterdir())) < 50:
+        generate_dataset(DATASET_DIR)
+    return create_zip_bundle_from_directory(DATASET_DIR)
+
+
+def _default_e2e_query(index) -> str:
+    if {"information", "retrieval", "inverted", "index"} <= set(index.postings.keys()):
+        return "information retrieval inverted index"
+    ranked = sorted(
+        ((t, len(d)) for t, d in index.postings.items() if t.isalpha() and len(t) >= 4),
+        key=lambda x: (-x[1], x[0]),
+    )
+    return " ".join(t for t, _ in ranked[:3]) or "search"
+
+
+def _default_tree_queries(index) -> list[str]:
+    ir_defaults = [
+        "index",
+        "retrieval",
+        "algorithm",
+        "information retrieval",
+        "machine learning",
+        "binary search tree",
+        "positional",
+        "soundex",
+        "levenshtein",
+        "quantumteleportation",
+    ]
+    if {"index", "retrieval", "algorithm"} <= set(index.postings.keys()):
+        return ir_defaults
+    terms = [
+        t
+        for t, _ in sorted(
+            ((t, len(d)) for t, d in index.postings.items() if t.isalpha() and len(t) >= 3),
+            key=lambda x: (-x[1], x[0]),
+        )
+    ]
+    if not terms:
+        return ["quantumteleportation"]
+    chosen: list[str] = []
+    # Pick high, mid, and low frequency terms + 2-word combinations
+    indices = sorted({0, len(terms) // 6, len(terms) // 3, len(terms) // 2, (2 * len(terms)) // 3, (5 * len(terms)) // 6, len(terms) - 1})
+    for idx_i in indices:
+        if 0 <= idx_i < len(terms):
+            chosen.append(terms[idx_i])
+    if len(terms) >= 2:
+        chosen.append(f"{terms[0]} {terms[1]}")
+    if len(terms) >= 4:
+        chosen.append(f"{terms[2]} {terms[3]}")
+    chosen.append("quantumteleportation")
+    return chosen[:10]
+
+
+def _merge_docs(base_docs: list[DocumentRecord], extra_docs: list[DocumentRecord]) -> list[DocumentRecord]:
+    merged: list[DocumentRecord] = []
+    for i, d in enumerate(list(base_docs) + list(extra_docs), start=1):
+        merged.append(
+            DocumentRecord(
+                doc_id=i,
+                filename=d.filename,
+                file_type=d.file_type,
+                title=d.title,
+                text=d.text,
+                size_bytes=d.size_bytes,
+            )
+        )
+    return merged
+
+
 # ---------------------------------------------------------------------------
 # Sidebar: Dataset ingestion & global preprocessing configuration
 # ---------------------------------------------------------------------------
+if "uploader_nonce" not in st.session_state:
+    st.session_state["uploader_nonce"] = 0
+
+UPLOAD_TYPES = ["txt", "pdf", "docx", "xlsx", "csv", "tsv", "md", "json", "html", "htm", "xml", "log", "zip"]
+
 with st.sidebar:
     st.header("Dataset & pipeline", anchor=False)
-    uploaded_files = st.file_uploader(
-        "Upload document collection (.txt, .pdf, .docx, .xlsx, .csv, .md, .json, .zip)",
-        type=["txt", "pdf", "docx", "xlsx", "csv", "md", "json", "zip"],
+    uploaded_sidebar = st.file_uploader(
+        "Upload dataset or document collection",
+        type=UPLOAD_TYPES,
         accept_multiple_files=True,
-        key="corpus_uploader",
+        key=f"corpus_uploader_sidebar_{st.session_state['uploader_nonce']}",
+        help="Upload multiple documents (.txt, .pdf, .docx, .xlsx, .csv, .md, .json), a .zip bundle, or a multi-row CSV/Excel/JSON dataset.",
     )
-
-    if uploaded_files:
-        file_blobs = [(f.name, f.getvalue()) for f in uploaded_files]
-        active_docs = parse_uploaded_files(file_blobs)
-        dataset_source = f"Uploaded collection ({len(active_docs)} documents)"
-        if not active_docs:
-            st.error("No readable text could be extracted from the uploaded files.")
-    else:
-        active_docs = _cached_bundled_dataset()
-        dataset_source = f"Bundled multi-format corpus ({len(active_docs)} documents)"
-
-    st.caption(f"Active source: **{dataset_source}**")
-    if uploaded_files and st.button(
-        "Reset to bundled 55-doc dataset",
-        icon=":material/restart_alt:",
-        key="reset_bundled_btn",
-        width="stretch",
-    ):
-        st.rerun()
+    tabular_mode = st.selectbox(
+        "Tabular dataset parsing (CSV/XLSX/JSON)",
+        options=["auto", "per_row", "per_file"],
+        index=0,
+        key="opt_tabular_mode",
+        help="auto: splits single multi-row CSV/XLSX/JSON (>=10 rows) into 1 doc per row; per_row: always 1 doc per row; per_file: always 1 doc per file.",
+    )
+    upload_combine_mode = st.segmented_control(
+        "When files are uploaded",
+        options=["Replace corpus", "Append to bundled"],
+        default="Replace corpus",
+        key="opt_upload_combine",
+    )
 
     st.divider()
     st.subheader("Global preprocessing options", anchor=False)
@@ -176,6 +254,36 @@ with st.sidebar:
         help="Choose Lemmatization, Porter Stemming, None, or Both.",
     )
 
+# Placeholder for main-area uploader (rendered inside Tab 1, read via session_state or below)
+main_uploader_key = f"corpus_uploader_main_{st.session_state['uploader_nonce']}"
+uploaded_main = st.session_state.get(main_uploader_key)
+active_uploaded = uploaded_sidebar or uploaded_main
+
+bundled_docs = _cached_bundled_dataset()
+if active_uploaded:
+    file_blobs = [(f.name, f.getvalue()) for f in active_uploaded]
+    parsed_uploads = parse_uploaded_files(file_blobs, tabular_mode=tabular_mode)
+    if upload_combine_mode == "Append to bundled" and parsed_uploads:
+        active_docs = _merge_docs(bundled_docs, parsed_uploads)
+        dataset_source = f"Bundled ({len(bundled_docs)}) + Uploaded ({len(parsed_uploads)}) = {len(active_docs)} documents"
+    else:
+        active_docs = parsed_uploads
+        dataset_source = f"Uploaded dataset ({len(active_docs)} documents)"
+else:
+    active_docs = bundled_docs
+    dataset_source = f"Bundled multi-format corpus ({len(active_docs)} documents)"
+
+with st.sidebar:
+    st.caption(f"Active source: **{dataset_source}**")
+    if active_uploaded and st.button(
+        "Reset to bundled 55-doc dataset",
+        icon=":material/restart_alt:",
+        key="reset_bundled_btn",
+        width="stretch",
+    ):
+        st.session_state["uploader_nonce"] += 1
+        st.rerun()
+
 # Build active config & cached index
 active_config = PreprocessConfig(
     lowercase=opt_lowercase,
@@ -186,7 +294,10 @@ active_config = PreprocessConfig(
 
 if not active_docs:
     st.title("End-to-end Information Retrieval system", anchor=False)
-    st.warning("Upload at least one supported document from the sidebar to start.")
+    st.error("No readable text could be extracted from the uploaded files. Upload valid files or reset to the bundled 55-document dataset.")
+    if st.button("Reset to bundled 55-doc dataset", type="primary", icon=":material/restart_alt:", key="empty_reset_btn"):
+        st.session_state["uploader_nonce"] += 1
+        st.rerun()
     st.stop()
 
 corpus_key = _corpus_fingerprint(active_docs)
@@ -239,6 +350,40 @@ tab_workflow, tab_preproc, tab_phrase, tab_trees, tab_tolerant, tab_inference = 
 # TAB 1: Dataset Viewer & End-to-End Search Workflow (Task A)
 # ===========================================================================
 with tab_workflow:
+    with st.expander(
+        f"Upload custom dataset or document collection — Active: {dataset_source}",
+        expanded=bool(active_uploaded),
+        icon=":material/upload_file:",
+    ):
+        up_c1, up_c2 = st.columns([3, 1], gap="medium")
+        with up_c1:
+            st.file_uploader(
+                "Upload files (.txt, .pdf, .docx, .xlsx, .csv, .tsv, .md, .json, .html, .xml, .zip)",
+                type=UPLOAD_TYPES,
+                accept_multiple_files=True,
+                key=main_uploader_key,
+                help="Drag and drop 50+ individual documents, a .zip archive, or a multi-row CSV/Excel/JSON dataset.",
+            )
+        with up_c2:
+            st.download_button(
+                "Download sample 55-doc .zip",
+                data=_cached_bundled_zip(),
+                file_name="ir_55_multiformat_dataset.zip",
+                mime="application/zip",
+                icon=":material/download:",
+                key="download_sample_zip_btn",
+                width="stretch",
+            )
+            if active_uploaded:
+                if st.button(
+                    "Use bundled 55-doc dataset",
+                    icon=":material/restart_alt:",
+                    key="main_reset_bundled_btn",
+                    width="stretch",
+                ):
+                    st.session_state["uploader_nonce"] += 1
+                    st.rerun()
+
     st.subheader("Document collection explorer", anchor=False)
 
     col_chart, col_table = st.columns([1, 2], gap="medium")
@@ -310,8 +455,8 @@ with tab_workflow:
             sc1, sc2, sc3 = st.columns([3, 2, 1])
             user_query = sc1.text_input(
                 "Enter search query",
-                value="information retrieval inverted index",
-                key="e2e_query_input",
+                value=_default_e2e_query(active_index),
+                key=f"e2e_query_input_{corpus_key}",
             )
             retrieval_mode = sc2.selectbox(
                 "Retrieval model",
@@ -324,7 +469,13 @@ with tab_workflow:
                 ],
                 key="e2e_retrieval_mode",
             )
-            top_k_val = sc3.number_input("Top K", min_value=1, max_value=55, value=8, key="e2e_topk")
+            top_k_val = sc3.number_input(
+                "Top K",
+                min_value=1,
+                max_value=max(10, len(active_docs)),
+                value=min(8, len(active_docs)),
+                key=f"e2e_topk_{corpus_key}",
+            )
             run_e2e = st.form_submit_button("Run query", type="primary", icon=":material/search:")
 
         if run_e2e or user_query:
@@ -556,15 +707,20 @@ with tab_preproc:
     with st.expander("Per-query evaluation breakdown", expanded=False):
         st.dataframe(pd.DataFrame(comp["per_query"]), width="stretch", hide_index=True)
 
+    collision_note = (
+        f"observed false conflations such as {'; '.join(comp['collision_examples'][:3])}"
+        if comp["collision_examples"]
+        else "aggressive suffix stripping across distinct roots"
+    )
     st.success(
         f"**Conclusion ({comp['eval_query_count']} benchmark queries):** **{comp['winner']}** is more suitable "
-        f"for this dataset. While Porter Stemming achieves stronger vocabulary compression "
+        f"for this dataset. Porter Stemming achieves stronger vocabulary compression "
         f"({summary_df.loc[summary_df['Technique']=='Porter Stemming', 'Vocab Reduction (%)'].iloc[0]}% vs "
         f"{summary_df.loc[summary_df['Technique']=='Lemmatization', 'Vocab Reduction (%)'].iloc[0]}%), "
-        f"it causes {comp['stem_collisions']} false semantic conflations (e.g., collapsing *university* and *universe* "
-        f"to `univers`, and *organization* and *organic* to `organ`), lowering Precision@5. Lemmatization preserves "
-        f"domain distinctions, resolves irregular forms (`indices -> index`, `matrices -> matrix`, `better -> good`), "
-        f"and achieves superior Precision@5, Recall@5, and F1@5."
+        f"while causing {comp['stem_collisions']} over-stemming conflict(s) ({collision_note}). "
+        f"Lemmatization preserves semantic distinctions, resolves irregular forms, and achieves "
+        f"Avg Precision@5 = {summary_df.loc[summary_df['Technique']=='Lemmatization', 'Avg Precision@5'].iloc[0]} "
+        f"and Avg F1@5 = {summary_df.loc[summary_df['Technique']=='Lemmatization', 'Avg F1@5'].iloc[0]}."
     )
 
 
@@ -614,23 +770,17 @@ with tab_phrase:
     st.divider()
     st.subheader("Interactive phrase & proximity query comparison", anchor=False)
 
-    preset_phrases = [
-        "machine learning algorithms",
-        "information retrieval system",
-        "natural language processing",
-        "inverted index",
-        "binary search tree",
-    ]
+    preset_phrases = suggest_sample_phrases(docs_by_id, bw_idx, pos_idx, active_config, limit=5)
     selected_preset = st.pills(
-        "Quick test phrases (first 3 trigger Biword false positives)",
+        "Quick test phrases from active dataset (prioritizes Biword false positives if present)",
         options=preset_phrases,
-        default="machine learning algorithms",
-        key="phrase_preset_pills",
+        default=preset_phrases[0],
+        key=f"phrase_preset_pills_{corpus_key}",
     )
     phrase_input = st.text_input(
         "Enter phrase query (2 or more words)",
-        value=selected_preset or "machine learning algorithms",
-        key="phrase_query_input",
+        value=selected_preset or preset_phrases[0],
+        key=f"phrase_query_input_{corpus_key}_{selected_preset}",
     )
     phrase_tokens = preprocess_text(phrase_input, active_config)
 
@@ -688,8 +838,9 @@ with tab_phrase:
 
     with st.expander("Proximity query (Positional Index only: term1 NEAR/k term2)", expanded=False):
         px1, px2, px3 = st.columns(3)
-        prox_t1 = px1.text_input("First term", value="information", key="prox_t1")
-        prox_t2 = px2.text_input("Second term", value="retrieval", key="prox_t2")
+        default_prox_parts = (preset_phrases[0].split() + ["retrieval", "index"])[:2]
+        prox_t1 = px1.text_input("First term", value=default_prox_parts[0], key=f"prox_t1_{corpus_key}")
+        prox_t2 = px2.text_input("Second term", value=default_prox_parts[1], key=f"prox_t2_{corpus_key}")
         prox_k = px3.slider("Max word distance (k)", min_value=1, max_value=15, value=5, key="prox_k")
         nt1 = preprocess_text(prox_t1, active_config)
         nt2 = preprocess_text(prox_t2, active_config)
@@ -776,25 +927,12 @@ with tab_trees:
             b3.metric("Nodes", bt_st["node_count"])
             b4.metric("Build (ms)", tree_bundle["btree_build_ms"])
 
-    default_bench_queries = "\n".join(
-        [
-            "index",
-            "retrieval",
-            "algorithm",
-            "information retrieval",
-            "machine learning",
-            "binary search tree",
-            "positional",
-            "soundex",
-            "levenshtein",
-            "quantumteleportation",
-        ]
-    )
+    default_bench_queries = "\n".join(_default_tree_queries(active_index))
     bench_text = st.text_area(
         "Experimental queries (one query per line)",
         value=default_bench_queries,
         height=150,
-        key="tree_bench_queries",
+        key=f"tree_bench_queries_{corpus_key}",
     )
     raw_queries = [q.strip() for q in bench_text.splitlines() if q.strip()]
     normalized_queries = [
@@ -895,12 +1033,19 @@ with tab_tolerant:
         ]
     )
 
+    tol_defaults = build_tolerant_queries(tol_engine)
+    default_wc = tol_defaults[0][0]
+    default_sp = tol_defaults[5][0]
+    default_ed_typo = tol_defaults[4][0]
+    default_ed_target = tol_engine.resolve_edit_distance(default_ed_typo, max_dist=3)["best_term"] or "retrieval"
+    default_ph = tol_defaults[6][0]
+
     with t_sub1:
         wc1, wc2 = st.columns([2, 1])
         wildcard_q = wc1.text_input(
             "Enter wildcard query (* matches zero or more chars)",
-            value="retriev*",
-            key="wildcard_input",
+            value=default_wc,
+            key=f"wildcard_input_{corpus_key}",
         )
         wc_method = wc2.segmented_control(
             "Index method",
@@ -939,8 +1084,8 @@ with tab_tolerant:
                 st.markdown("**Multi-word spelling correction (K-Gram + Edit Distance)**")
                 noisy_q = st.text_input(
                     "Enter misspelled query",
-                    value="databse serch algorthm",
-                    key="spelling_input",
+                    value=default_sp,
+                    key=f"spelling_input_{corpus_key}",
                 )
                 max_ed = st.slider("Max Levenshtein distance", 1, 3, 2, key="max_ed_slider")
                 sp_res = tol_engine.resolve_spelling(noisy_q, max_dist=max_ed)
@@ -954,8 +1099,8 @@ with tab_tolerant:
             with st.container(border=True):
                 st.markdown("**Levenshtein Edit Distance DP matrix inspector**")
                 ed1, ed2 = st.columns(2)
-                w_a = ed1.text_input("Misspelled word", value="retreval", key="ed_word_a")
-                w_b = ed2.text_input("Target word", value="retrieval", key="ed_word_b")
+                w_a = ed1.text_input("Misspelled word", value=default_ed_typo, key=f"ed_word_a_{corpus_key}")
+                w_b = ed2.text_input("Target word", value=default_ed_target, key=f"ed_word_b_{corpus_key}")
                 dist_val = levenshtein_distance(w_a.lower(), w_b.lower())
                 st.metric("Edit distance", dist_val)
                 dp = levenshtein_matrix(w_a.lower(), w_b.lower())
@@ -967,8 +1112,8 @@ with tab_tolerant:
     with t_sub3:
         ph_q = st.text_input(
             "Enter phonetically misspelled query word",
-            value="algorythmic",
-            key="soundex_input",
+            value=default_ph,
+            key=f"soundex_input_{corpus_key}",
         )
         ph_res = tol_engine.resolve_phonetic(ph_q)
         p_m1, p_m2, p_m3 = st.columns(3)
@@ -1009,16 +1154,14 @@ with tab_inference:
     )
     fp_list = find_biword_false_positives(docs_by_id, bw_i, pos_i, active_config)
     trees_inf = build_dictionary_trees(active_index, btree_t=4, insertion_order="corpus")
+    inf_queries = [
+        (q, preprocess_text(q, active_config) or q.lower().split())
+        for q in _default_tree_queries(active_index)[:5]
+    ]
     bench_inf = benchmark_tree_queries(
         trees_inf["bst"],
         trees_inf["btree"],
-        [
-            ("index", ["index"]),
-            ("retrieval", ["retrieval"]),
-            ("algorithm", ["algorithm"]),
-            ("information retrieval", ["information", "retrieval"]),
-            ("machine learning", ["machine", "learning"]),
-        ],
+        inf_queries,
         repeats=300,
     )
     tol_inf = run_tolerant_experiments(
@@ -1028,24 +1171,35 @@ with tab_inference:
     stem_r = next(r for r in comp_data["summary"] if r["Technique"] == "Porter Stemming")
     lemma_r = next(r for r in comp_data["summary"] if r["Technique"] == "Lemmatization")
     base_r = next(r for r in comp_data["summary"] if r["Technique"] == "No Normalization (Baseline)")
+    inf_collisions = (
+        f" (e.g., {'; '.join(comp_data['collision_examples'][:3])})"
+        if comp_data["collision_examples"]
+        else ""
+    )
+    fp_examples_txt = (
+        f" (such as {', '.join(repr(f['Phrase Query']) for f in fp_list[:3])})"
+        if fp_list
+        else ""
+    )
+    tol_sample_txt = ", ".join(f"`{r['Imperfect Query']}`" for r in tol_inf[:5])
 
     inference_markdown = f"""### 1. Which preprocessing technique improved retrieval quality?
-- **Lowercasing, Hyphen Splitting, and Stop Word Removal** reduced index noise and ensured consistent matching across case and hyphenated variants (e.g., `state-of-the-art`, `real-time`, `b-tree`), while **Lemmatization** yielded the highest overall **F1@5 ({lemma_r['Avg F1@5']})** and **Recall@5 ({lemma_r['Avg Recall@5']})** compared to the un-normalized baseline (**F1@5 = {base_r['Avg F1@5']}, Recall@5 = {base_r['Avg Recall@5']}**).
+- **Lowercasing, Hyphen Splitting, and Stop Word Removal** reduced index noise and ensured consistent matching across case and hyphenated variants, while **Lemmatization** yielded **F1@5 = {lemma_r['Avg F1@5']}** and **Recall@5 = {lemma_r['Avg Recall@5']}** compared to the un-normalized baseline (**F1@5 = {base_r['Avg F1@5']}, Recall@5 = {base_r['Avg Recall@5']}**).
 
 ### 2. Was stemming or lemmatization better for the selected dataset?
-- **{comp_data['winner']}** was better suited for this {len(active_docs)}-document multi-format corpus.
-- Although Porter Stemming reduced vocabulary further (**{stem_r['Vocabulary Size']} terms, {stem_r['Vocab Reduction (%)']}% reduction**) than Lemmatization (**{lemma_r['Vocabulary Size']} terms, {lemma_r['Vocab Reduction (%)']}% reduction**), Porter Stemming introduced **{comp_data['stem_collisions']} false conflation errors** (e.g., `university`/`universe` -> `univers`, `organization`/`organic` -> `organ`), lowering Avg Precision@5 to **{stem_r['Avg Precision@5']}** vs **{lemma_r['Avg Precision@5']}** for Lemmatization.
+- **{comp_data['winner']}** was better suited for this {len(active_docs)}-document corpus ({dataset_source}).
+- Porter Stemming reduced vocabulary to **{stem_r['Vocabulary Size']} terms ({stem_r['Vocab Reduction (%)']}% reduction)** vs Lemmatization (**{lemma_r['Vocabulary Size']} terms, {lemma_r['Vocab Reduction (%)']}% reduction**), while causing **{comp_data['stem_collisions']} over-stemming conflict(s)**{inf_collisions} and achieving Avg Precision@5 = **{stem_r['Avg Precision@5']}** vs **{lemma_r['Avg Precision@5']}** for Lemmatization.
 
 ### 3. Which phrase query index was more accurate?
 - **Positional Index** was strictly more accurate (**100% phrase precision, 0 false positives**).
-- On this corpus, the Biword Index produced **{len(fp_list)}** verified 3-word false-positive phrase query cases (such as *"machine learning algorithms"*, *"information retrieval system"*, and *"natural language processing"*) where consecutive biwords occurred in separate sentences within the same document.
+- On this corpus, the Biword Index produced **{len(fp_list)}** verified 3-word false-positive phrase query case(s){fp_examples_txt} where consecutive biwords occurred in separate places within the same document.
 
 ### 4. Which tree structure was faster?
 - Under corpus-order insertion (`{trees_inf['bst_stats']['size']}` terms), **B-Tree (`t=4`)** maintained a compact balanced height of **{trees_inf['btree_stats']['height']}** (averaging **{bench_inf['summary']['avg_btree_nodes']}** node visits/query) vs BST height **{trees_inf['bst_stats']['height']}** (averaging **{bench_inf['summary']['avg_bst_nodes']}** node visits/query).
-- In pure in-memory Python RAM (`repeats=300`), average lookup time was `{bench_inf['summary']['avg_bst_search_us']} µs` (BST) vs `{bench_inf['summary']['avg_btree_search_us']} µs` (B-Tree) — making **{bench_inf['summary']['search_winner']}** faster in raw in-memory pointer hops, whereas **B-Tree** requires fewer than half the node/page accesses and completely prevents the $O(V)$ worst-case slowdown when terms arrive in sorted order.
+- In pure in-memory Python RAM (`repeats=300`), average lookup time was `{bench_inf['summary']['avg_bst_search_us']} µs` (BST) vs `{bench_inf['summary']['avg_btree_search_us']} µs` (B-Tree) — making **{bench_inf['summary']['search_winner']}** faster in raw in-memory pointer hops, whereas **B-Tree** requires fewer node/page accesses and completely prevents the $O(V)$ worst-case slowdown when terms arrive in sorted order.
 
 ### 5. How tolerant was the retrieval model?
-- The tolerant retrieval module successfully resolved **{sum(1 for r in tol_inf if r['Docs Retrieved'] > 0)}/{len(tol_inf)}** imperfect queries spanning prefix/suffix/infix wildcards (`retriev*`, `*indexing`, `comp*ter`), single- and multi-word typos (`algorthm`, `retreval`, `databse serch`), and phonetic misspellings (`algorythmic`, `securitee`, `retrievel`) in sub-millisecond to ~1.5 ms latency.
+- The tolerant retrieval module successfully resolved **{sum(1 for r in tol_inf if r['Docs Retrieved'] > 0)}/{len(tol_inf)}** imperfect queries ({tol_sample_txt}, etc.) spanning wildcards, edit-distance typos, and Soundex phonetic variants.
 
 ### 6. What are the limitations of the system?
 1. **Lexical dependency**: TF-IDF, Boolean, and positional retrieval still rely on lexical overlap unless expanded with synonyms or dense neural embeddings.

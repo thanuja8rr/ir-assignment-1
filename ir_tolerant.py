@@ -423,10 +423,84 @@ DEFAULT_TOLERANT_EXPERIMENTS: list[tuple[str, str]] = [
 ]
 
 
+def _make_typo(word: str, vocab_set: set[str]) -> str:
+    """Create a realistic OOV typo (edit distance 1-2) for a corpus word."""
+    if len(word) >= 5:
+        # Delete a middle character
+        cand = word[: len(word) // 2] + word[len(word) // 2 + 1 :]
+        if cand not in vocab_set:
+            return cand
+        # Transpose two middle characters
+        i = len(word) // 2 - 1
+        cand2 = word[:i] + word[i + 1] + word[i] + word[i + 2 :]
+        if cand2 not in vocab_set:
+            return cand2
+    return word[:-1] + "x" if len(word) > 3 else word + "z"
+
+
+def _make_phonetic_variant(word: str, vocab_set: set[str]) -> str:
+    """Create a phonetic misspelling preserving Soundex code."""
+    target_code = soundex_code(word)
+    vowels = "aeiou"
+    for idx in range(1, len(word) - 1):
+        if word[idx] in vowels:
+            for alt_v in vowels:
+                if alt_v != word[idx]:
+                    cand = word[:idx] + alt_v + word[idx + 1 :]
+                    if cand not in vocab_set and soundex_code(cand) == target_code:
+                        return cand
+    return word + "e"
+
+
+def build_tolerant_queries(engine: TolerantRetrievalEngine) -> list[tuple[str, str]]:
+    """Return 9 imperfect test queries adapted to the active uploaded corpus."""
+    core_ir_words = {"algorithm", "retrieval", "computer", "indexing", "database", "search", "security"}
+    vocab_set = set(engine.vocab)
+    if len(core_ir_words & vocab_set) >= 5:
+        return list(DEFAULT_TOLERANT_EXPERIMENTS)
+
+    # Pick top frequent alpha words of length >= 6 from uploaded corpus
+    candidates = [
+        w
+        for w, _ in sorted(engine.term_corpus_freq.items(), key=lambda kv: (-kv[1], kv[0]))
+        if w.isalpha() and len(w) >= 6
+    ]
+    if len(candidates) < 3:
+        candidates = [w for w in engine.vocab if w.isalpha() and len(w) >= 4]
+    if not candidates:
+        return list(DEFAULT_TOLERANT_EXPERIMENTS)
+
+    w1 = candidates[0]
+    w2 = candidates[min(1, len(candidates) - 1)]
+    w3 = candidates[min(2, len(candidates) - 1)]
+    w4 = candidates[min(3, len(candidates) - 1)]
+    w5 = candidates[min(4, len(candidates) - 1)]
+
+    t1 = _make_typo(w1, vocab_set)
+    t2 = _make_typo(w2, vocab_set)
+    t3 = _make_typo(w3, vocab_set)
+    p1 = _make_phonetic_variant(w1, vocab_set)
+    p2 = _make_phonetic_variant(w4, vocab_set)
+    p3 = _make_phonetic_variant(w5, vocab_set)
+
+    return [
+        (f"{w1[:4]}*", "Wildcard (Prefix)"),
+        (f"*{w2[-4:]}", "Wildcard (Suffix)"),
+        (f"{w3[:2]}*{w3[-2:]}", "Wildcard (Infix)"),
+        (t1, "Edit Distance / Spelling"),
+        (t2, "Edit Distance / Spelling"),
+        (f"{t1} {t3}", "Multi-Word Spelling Correction"),
+        (p1, "Phonetic (Soundex)"),
+        (p2, "Phonetic (Soundex)"),
+        (p3, "Phonetic (Soundex)"),
+    ]
+
+
 def run_tolerant_experiments(engine: TolerantRetrievalEngine) -> list[dict]:
     """Run all imperfect query experiments across Wildcard, K-gram, Edit Distance, Spelling, Phonetic."""
+    queries = build_tolerant_queries(engine)
     rows: list[dict] = []
-    for query, category in DEFAULT_TOLERANT_EXPERIMENTS:
+    for query, category in queries:
         if "*" in query:
             kg_res = engine.resolve_wildcard(query, method="kgram")
             pm_res = engine.resolve_wildcard(query, method="permuterm")
