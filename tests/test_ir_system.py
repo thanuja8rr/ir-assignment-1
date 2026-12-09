@@ -152,9 +152,21 @@ class TestIRSystem(unittest.TestCase):
         self.assertTrue(all(r["Docs Retrieved"] > 0 for r in exp))
 
     def test_streamlit_app_renders_cleanly(self) -> None:
+        # 1. Verify initial upload-only state renders cleanly without loading any bundled dataset
         at = AppTest.from_file(str(ROOT_DIR / "app.py"), default_timeout=30)
         at.run()
-        self.assertFalse(at.exception, f"Streamlit App raised exception: {at.exception}")
+        self.assertFalse(at.exception, f"Streamlit App raised exception on empty state: {at.exception}")
+        self.assertEqual(len(at.metric), 0)
+
+        # 2. Simulate customer uploading dataset files via session_state and verify all tabs
+        sample_blobs = [
+            (p.name, p.read_bytes())
+            for p in sorted(DATASET_DIR.iterdir())
+            if p.is_file()
+        ]
+        at.session_state["uploaded_file_blobs"] = sample_blobs
+        at.run()
+        self.assertFalse(at.exception, f"Streamlit App raised exception after upload: {at.exception}")
         self.assertGreaterEqual(len(at.metric), 5)
         self.assertGreaterEqual(len(at.dataframe), 5)
 

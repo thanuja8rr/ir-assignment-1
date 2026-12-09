@@ -12,12 +12,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from file_parsers import (
-    DocumentRecord,
-    create_zip_bundle_from_directory,
-    load_directory_dataset,
-    parse_uploaded_files,
-)
+from file_parsers import DocumentRecord, parse_uploaded_files
 from ir_indexes import (
     build_phrase_indexes,
     extract_token_context,
@@ -49,19 +44,12 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-DATASET_DIR = Path(__file__).resolve().parent / "dataset"
-
 
 def _corpus_fingerprint(docs: list[DocumentRecord]) -> str:
     h = hashlib.sha256()
     for d in docs:
         h.update(f"{d.doc_id}:{d.filename}:{len(d.text)}:".encode("utf-8"))
     return h.hexdigest()[:16]
-
-
-@st.cache_data(max_entries=8, show_spinner=False)
-def _cached_bundled_dataset() -> list[DocumentRecord]:
-    return load_directory_dataset(DATASET_DIR)
 
 
 @st.cache_data(max_entries=16, show_spinner=False)
@@ -130,11 +118,6 @@ def _cached_tolerant_engine(
     return TolerantRetrievalEngine.from_index(idx, k=k_val)
 
 
-@st.cache_data(max_entries=4, show_spinner=False)
-def _cached_bundled_zip() -> bytes:
-    return create_zip_bundle_from_directory(DATASET_DIR)
-
-
 def _default_e2e_query(index) -> str:
     if {"information", "retrieval", "inverted", "index"} <= set(index.postings.keys()):
         return "information retrieval inverted index"
@@ -183,29 +166,18 @@ def _default_tree_queries(index) -> list[str]:
     return chosen[:10]
 
 
-def _merge_docs(base_docs: list[DocumentRecord], extra_docs: list[DocumentRecord]) -> list[DocumentRecord]:
-    merged: list[DocumentRecord] = []
-    for i, d in enumerate(list(base_docs) + list(extra_docs), start=1):
-        merged.append(
-            DocumentRecord(
-                doc_id=i,
-                filename=d.filename,
-                file_type=d.file_type,
-                title=d.title,
-                text=d.text,
-                size_bytes=d.size_bytes,
-            )
-        )
-    return merged
-
-
 # ---------------------------------------------------------------------------
-# Sidebar: Dataset ingestion & global preprocessing configuration
+# Sidebar: Dataset upload & global preprocessing configuration
 # ---------------------------------------------------------------------------
 if "uploader_nonce" not in st.session_state:
     st.session_state["uploader_nonce"] = 0
+if "uploaded_file_blobs" not in st.session_state:
+    st.session_state["uploaded_file_blobs"] = []
 
 UPLOAD_TYPES = ["txt", "pdf", "docx", "xlsx", "csv", "tsv", "md", "json", "html", "htm", "xml", "log", "zip"]
+sidebar_uploader_key = f"corpus_uploader_sidebar_{st.session_state['uploader_nonce']}"
+main_uploader_key = f"corpus_uploader_main_{st.session_state['uploader_nonce']}"
+welcome_uploader_key = f"corpus_uploader_welcome_{st.session_state['uploader_nonce']}"
 
 with st.sidebar:
     st.header("Dataset & pipeline", anchor=False)
@@ -213,8 +185,8 @@ with st.sidebar:
         "Upload dataset or document collection",
         type=UPLOAD_TYPES,
         accept_multiple_files=True,
-        key=f"corpus_uploader_sidebar_{st.session_state['uploader_nonce']}",
-        help="Upload multiple documents (.txt, .pdf, .docx, .xlsx, .csv, .md, .json), a .zip bundle, or a multi-row CSV/Excel/JSON dataset.",
+        key=sidebar_uploader_key,
+        help="Upload multiple documents (.txt, .pdf, .docx, .xlsx, .csv, .md, .json), a .zip archive, or a multi-row CSV/Excel/JSON dataset.",
     )
     tabular_mode = st.selectbox(
         "Tabular dataset parsing (CSV/XLSX/JSON)",
@@ -222,12 +194,6 @@ with st.sidebar:
         index=0,
         key="opt_tabular_mode",
         help="auto: splits single multi-row CSV/XLSX/JSON (>=10 rows) into 1 doc per row; per_row: always 1 doc per row; per_file: always 1 doc per file.",
-    )
-    upload_combine_mode = st.segmented_control(
-        "When files are uploaded",
-        options=["Replace corpus", "Append to bundled"],
-        default="Replace corpus",
-        key="opt_upload_combine",
     )
 
     st.divider()
@@ -249,33 +215,54 @@ with st.sidebar:
         help="Choose Lemmatization, Porter Stemming, None, or Both.",
     )
 
-# Placeholder for main-area uploader (rendered inside Tab 1, read via session_state or below)
-main_uploader_key = f"corpus_uploader_main_{st.session_state['uploader_nonce']}"
-uploaded_main = st.session_state.get(main_uploader_key)
-active_uploaded = uploaded_sidebar or uploaded_main
+def _upload_sig(files) -> tuple[tuple[str, int], ...]:
+    return tuple((f.name, f.size) for f in files) if files else ()
 
-bundled_docs = _cached_bundled_dataset()
-if active_uploaded:
-    file_blobs = [(f.name, f.getvalue()) for f in active_uploaded]
-    parsed_uploads = parse_uploaded_files(file_blobs, tabular_mode=tabular_mode)
-    if upload_combine_mode == "Append to bundled" and parsed_uploads:
-        active_docs = _merge_docs(bundled_docs, parsed_uploads)
-        dataset_source = f"Bundled ({len(bundled_docs)}) + Uploaded ({len(parsed_uploads)}) = {len(active_docs)} documents"
-    else:
-        active_docs = parsed_uploads
-        dataset_source = f"Uploaded dataset ({len(active_docs)} documents)"
-else:
-    active_docs = bundled_docs
-    dataset_source = f"Bundled multi-format corpus ({len(active_docs)} documents)"
+
+for _sig_key in ("sig_sidebar", "sig_main", "sig_welcome"):
+    if _sig_key not in st.session_state:
+        st.session_state[_sig_key] = ()
+
+uploaded_main = st.session_state.get(main_uploader_key)
+uploaded_welcome = st.session_state.get(welcome_uploader_key)
+
+sig_sb = _upload_sig(uploaded_sidebar)
+sig_mn = _upload_sig(uploaded_main)
+sig_wl = _upload_sig(uploaded_welcome)
+
+if sig_sb != st.session_state["sig_sidebar"]:
+    st.session_state["sig_sidebar"] = sig_sb
+    if uploaded_sidebar:
+        st.session_state["uploaded_file_blobs"] = [(f.name, f.getvalue()) for f in uploaded_sidebar]
+    elif not uploaded_main and not uploaded_welcome:
+        st.session_state["uploaded_file_blobs"] = []
+elif sig_mn != st.session_state["sig_main"]:
+    st.session_state["sig_main"] = sig_mn
+    if uploaded_main:
+        st.session_state["uploaded_file_blobs"] = [(f.name, f.getvalue()) for f in uploaded_main]
+    elif not uploaded_sidebar and not uploaded_welcome:
+        st.session_state["uploaded_file_blobs"] = []
+elif sig_wl != st.session_state["sig_welcome"]:
+    st.session_state["sig_welcome"] = sig_wl
+    if uploaded_welcome:
+        st.session_state["uploaded_file_blobs"] = [(f.name, f.getvalue()) for f in uploaded_welcome]
+
+file_blobs: list[tuple[str, bytes]] = st.session_state["uploaded_file_blobs"]
+active_docs = parse_uploaded_files(file_blobs, tabular_mode=tabular_mode) if file_blobs else []
+dataset_source = f"Uploaded dataset ({len(active_docs)} documents)" if active_docs else "No dataset uploaded"
 
 with st.sidebar:
     st.caption(f"Active source: **{dataset_source}**")
-    if active_uploaded and st.button(
-        "Reset to bundled 55-doc dataset",
-        icon=":material/restart_alt:",
-        key="reset_bundled_btn",
+    if file_blobs and st.button(
+        "Clear uploaded dataset",
+        icon=":material/delete_sweep:",
+        key="clear_uploaded_btn",
         width="stretch",
     ):
+        st.session_state["uploaded_file_blobs"] = []
+        st.session_state["sig_sidebar"] = ()
+        st.session_state["sig_main"] = ()
+        st.session_state["sig_welcome"] = ()
         st.session_state["uploader_nonce"] += 1
         st.rerun()
 
@@ -289,19 +276,26 @@ active_config = PreprocessConfig(
 
 if not active_docs:
     st.title("End-to-end Information Retrieval system", anchor=False)
-    st.warning("No documents loaded yet. Upload files in the sidebar or below to start.")
-    fallback_files = st.file_uploader(
-        "Upload dataset or document collection",
-        type=UPLOAD_TYPES,
-        accept_multiple_files=True,
-        key=f"corpus_uploader_fallback_{st.session_state['uploader_nonce']}",
+    st.caption(
+        "BITS Pilani WILP (AIMLCZG537 / DSECLZG537) — Upload your dataset or document collection "
+        "to run preprocessing, stemming vs lemmatization, biword vs positional phrase search, "
+        "BST vs B-Tree dictionary indexing, and tolerant retrieval."
     )
-    if fallback_files:
-        st.session_state[main_uploader_key] = fallback_files
-        st.rerun()
-    if bundled_docs and st.button("Reset to bundled 55-doc dataset", type="primary", icon=":material/restart_alt:", key="empty_reset_btn"):
-        st.session_state["uploader_nonce"] += 1
-        st.rerun()
+    with st.container(border=True):
+        st.subheader("Upload your dataset to begin", anchor=False)
+        if file_blobs:
+            st.error("No readable text could be extracted from the uploaded files. Please upload supported files containing text.")
+        else:
+            st.info(
+                "Supported inputs: multiple files (`.txt`, `.pdf`, `.docx`, `.xlsx`, `.csv`, `.tsv`, `.md`, `.json`, `.html`, `.xml`), "
+                "a `.zip` archive of documents, or a multi-row `.csv` / `.xlsx` / `.json` dataset."
+            )
+        st.file_uploader(
+            "Select or drag-and-drop dataset files",
+            type=UPLOAD_TYPES,
+            accept_multiple_files=True,
+            key=welcome_uploader_key,
+        )
     st.stop()
 
 corpus_key = _corpus_fingerprint(active_docs)
@@ -355,38 +349,32 @@ tab_workflow, tab_preproc, tab_phrase, tab_trees, tab_tolerant, tab_inference = 
 # ===========================================================================
 with tab_workflow:
     with st.expander(
-        f"Upload custom dataset or document collection — Active: {dataset_source}",
-        expanded=bool(active_uploaded),
+        f"Upload or replace dataset — Active: {dataset_source}",
+        expanded=False,
         icon=":material/upload_file:",
     ):
         up_c1, up_c2 = st.columns([3, 1], gap="medium")
         with up_c1:
             st.file_uploader(
-                "Upload files (.txt, .pdf, .docx, .xlsx, .csv, .tsv, .md, .json, .html, .xml, .zip)",
+                "Upload new dataset files (.txt, .pdf, .docx, .xlsx, .csv, .tsv, .md, .json, .html, .xml, .zip)",
                 type=UPLOAD_TYPES,
                 accept_multiple_files=True,
                 key=main_uploader_key,
-                help="Drag and drop 50+ individual documents, a .zip archive, or a multi-row CSV/Excel/JSON dataset.",
+                help="Drag and drop multiple documents, a .zip archive, or a multi-row CSV/Excel/JSON dataset.",
             )
         with up_c2:
-            st.download_button(
-                "Download sample 55-doc .zip",
-                data=_cached_bundled_zip(),
-                file_name="ir_55_multiformat_dataset.zip",
-                mime="application/zip",
-                icon=":material/download:",
-                key="download_sample_zip_btn",
+            if st.button(
+                "Clear uploaded dataset",
+                icon=":material/delete_sweep:",
+                key="main_clear_dataset_btn",
                 width="stretch",
-            )
-            if active_uploaded:
-                if st.button(
-                    "Use bundled 55-doc dataset",
-                    icon=":material/restart_alt:",
-                    key="main_reset_bundled_btn",
-                    width="stretch",
-                ):
-                    st.session_state["uploader_nonce"] += 1
-                    st.rerun()
+            ):
+                st.session_state["uploaded_file_blobs"] = []
+                st.session_state["sig_sidebar"] = ()
+                st.session_state["sig_main"] = ()
+                st.session_state["sig_welcome"] = ()
+                st.session_state["uploader_nonce"] += 1
+                st.rerun()
 
     st.subheader("Document collection explorer", anchor=False)
 
