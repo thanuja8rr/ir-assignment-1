@@ -1429,10 +1429,15 @@ class BiwordIndex:
     postings: dict[str, list[int]]
     doc_tokens: dict[int, list[str]]
     build_time_ms: float
+    known_vocab: set[str] | None = None
 
     @property
     def num_biwords(self) -> int:
         return len(self.postings)
+
+    @property
+    def total_postings(self) -> int:
+        return sum(len(ids) for ids in self.postings.values())
 
     def search_phrase(self, query_tokens: list[str]) -> dict:
         t0 = time.perf_counter_ns()
@@ -1567,9 +1572,14 @@ def build_phrase_indexes(
     config: PreprocessConfig,
 ) -> tuple[BiwordIndex, PositionalIndex]:
     """Build both Biword Index and Positional Index on the same preprocessed token stream."""
+    known_vocab: set[str] = set()
+    for doc in docs:
+        for tok in handle_hyphens([t.lower() for t in tokenize_raw(doc.text)], config.hyphen_mode):
+            known_vocab.add(tok)
+
     doc_tokens: dict[int, list[str]] = {}
     for doc in docs:
-        doc_tokens[doc.doc_id] = preprocess_text(doc.text, config)
+        doc_tokens[doc.doc_id] = preprocess_text(doc.text, config, known_vocab=known_vocab)
 
     # Biword Index
     t0 = time.perf_counter()
@@ -1593,7 +1603,12 @@ def build_phrase_indexes(
     pos_ms = (time.perf_counter() - t1) * 1000.0
 
     return (
-        BiwordIndex(postings=biword_postings, doc_tokens=doc_tokens, build_time_ms=biword_ms),
+        BiwordIndex(
+            postings=biword_postings,
+            doc_tokens=doc_tokens,
+            build_time_ms=biword_ms,
+            known_vocab=known_vocab,
+        ),
         PositionalIndex(postings=pos_postings, doc_tokens=doc_tokens, build_time_ms=pos_ms),
     )
 
@@ -1604,6 +1619,31 @@ def extract_token_context(tokens: list[str], center_pos: int, window: int = 6) -
     prefix = "..." if lo > 0 else ""
     suffix = "..." if hi < len(tokens) else ""
     return f"{prefix}{' '.join(tokens[lo:hi])}{suffix}"
+
+
+def explain_biword_false_positive(
+    pos_idx: PositionalIndex,
+    doc_id: int,
+    query_tokens: list[str],
+) -> list[dict]:
+    """Locate separate biword occurrences inside a false-positive document."""
+    if len(query_tokens) < 3:
+        return []
+    tokens = pos_idx.doc_tokens.get(doc_id, [])
+    rows: list[dict] = []
+    for i in range(len(query_tokens) - 1):
+        w1, w2 = query_tokens[i], query_tokens[i + 1]
+        res = pos_idx.search_phrase([w1, w2])
+        starts = res["match_positions"].get(doc_id, [])
+        snippet = extract_token_context(tokens, starts[0], window=5) if starts else "—"
+        rows.append(
+            {
+                "Biword Component": f"{w1} {w2}",
+                "Positions in Doc": str(starts),
+                "Context Snippet": snippet,
+            }
+        )
+    return rows
 
 
 def find_biword_false_positives(
@@ -1625,12 +1665,12 @@ def find_biword_false_positives(
         ]
     )
 
-    # Auto-mine 3-word candidate phrases from overlapping biwords in the active corpus
+    # Auto-mine readable 3-word candidate phrases from overlapping biwords in the active corpus
     # so uploaded custom datasets automatically surface any real Biword false positives
     by_first_word: dict[str, list[tuple[str, list[int]]]] = defaultdict(list)
     for bw, d_ids in biword_idx.postings.items():
         parts = bw.split()
-        if len(parts) == 2 and len(d_ids) >= 2:
+        if len(parts) == 2 and len(d_ids) >= 2 and all(p.isalpha() and len(p) >= 3 for p in parts):
             by_first_word[parts[0]].append((parts[1], d_ids))
 
     mined: list[str] = []
@@ -1638,12 +1678,12 @@ def find_biword_false_positives(
         if len(mined) >= 80:
             break
         parts = bw.split()
-        if len(parts) != 2 or len(d_ids) < 2:
+        if len(parts) != 2 or len(d_ids) < 2 or not all(p.isalpha() and len(p) >= 3 for p in parts):
             continue
         w1, w2 = parts
         d_set = set(d_ids)
         for w3, next_ids in by_first_word.get(w2, []):
-            if w3 != w1 and (d_set & set(next_ids)):
+            if w3 != w1 and w3 != w2 and (d_set & set(next_ids)):
                 mined.append(f"{w1} {w2} {w3}")
                 if len(mined) >= 80:
                     break
@@ -1652,24 +1692,30 @@ def find_biword_false_positives(
     seen_norm: set[tuple[str, ...]] = set()
 
     for phrase in phrases + mined:
-        q_tokens = preprocess_text(phrase, config)
+        q_tokens = preprocess_text(phrase, config, known_vocab=biword_idx.known_vocab)
         norm_key = tuple(q_tokens)
         if len(q_tokens) < 3 or norm_key in seen_norm:
             continue
         seen_norm.add(norm_key)
         bw_res = biword_idx.search_phrase(q_tokens)
         pos_res = pos_idx.search_phrase(q_tokens)
+        bw_count = len(bw_res["doc_ids"])
+        pos_count = len(pos_res["doc_ids"])
         fp_ids = sorted(set(bw_res["doc_ids"]) - set(pos_res["doc_ids"]))
         if fp_ids:
             fp_docs = [f"Doc {d} ({docs_by_id[d].filename})" for d in fp_ids]
+            bw_prec = f"{(pos_count / bw_count) * 100.0:.1f}%" if bw_count > 0 else "—"
+            pos_prec = "100.0%" if pos_count > 0 else "— (0 hits)"
             findings.append(
                 {
                     "Phrase Query": phrase,
                     "Normalized Tokens": " ".join(q_tokens),
                     "Biwords Checked": " AND ".join(f'"{b}"' for b in bw_res["biwords_used"]),
-                    "Biword Hits": len(bw_res["doc_ids"]),
-                    "Positional Hits": len(pos_res["doc_ids"]),
+                    "Biword Hits": bw_count,
+                    "Positional Hits": pos_count,
                     "False Positives": len(fp_ids),
+                    "Biword Precision": bw_prec,
+                    "Positional Precision": pos_prec,
                     "False Positive Docs": ", ".join(fp_docs),
                     "False Positive IDs": fp_ids,
                 }
@@ -2739,6 +2785,38 @@ def _default_tree_queries(index) -> list[str]:
     return chosen[:10]
 
 
+_COLOR_GRID_PALETTES = [
+    ("#eff6ff", "#bfdbfe", "#2563eb", "#1e40af", "rgba(37,99,235,0.08)"),
+    ("#ecfdf5", "#a7f3d0", "#059669", "#065f46", "rgba(5,150,105,0.08)"),
+    ("#fffbeb", "#fde68a", "#d97706", "#92400e", "rgba(217,119,6,0.08)"),
+    ("#f5f3ff", "#ddd6fe", "#7c3aed", "#5b21b6", "rgba(124,58,237,0.08)"),
+]
+
+
+def _render_color_grid_kpis(cards: list[tuple[str, str]]) -> None:
+    """Render up to 4 KPI cards with tinted background grids."""
+    cards_html = []
+    for idx_c, (lbl, val) in enumerate(cards):
+        bg, bdr, acc, lbl_col, grid = _COLOR_GRID_PALETTES[idx_c % len(_COLOR_GRID_PALETTES)]
+        cards_html.append(
+            f'<div style="background-color:{bg};'
+            f'background-image:linear-gradient(to right,{grid} 1px,transparent 1px),'
+            f'linear-gradient(to bottom,{grid} 1px,transparent 1px);'
+            f'background-size:16px 16px;border:1px solid {bdr};border-top:4px solid {acc};'
+            f'border-radius:10px;padding:14px 16px;box-shadow:0 1px 2px rgba(15,23,42,0.04);">'
+            f'<div style="font-size:0.86rem;font-weight:600;color:{lbl_col};margin-bottom:6px;">{lbl}</div>'
+            f'<div style="font-size:2rem;font-weight:700;line-height:1.15;color:#0f172a;'
+            f'font-variant-numeric:tabular-nums;">{val}</div>'
+            f'</div>'
+        )
+    st.html(
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));'
+        'gap:12px;margin:8px 0 14px 0;font-family:\'Source Sans\',\'Segoe UI\',sans-serif;">'
+        + "".join(cards_html)
+        + "</div>"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Sidebar: Dataset upload & global preprocessing configuration
 # ---------------------------------------------------------------------------
@@ -3088,7 +3166,7 @@ with tab_workflow:
                 bw_idx, pos_idx = _cached_phrase_indexes(
                     active_docs, corpus_key, opt_lowercase, opt_stopwords, opt_hyphen, opt_norm
                 )
-                q_toks = q_trace["final_tokens"]
+                q_toks = preprocess_text(user_query, active_config, known_vocab=bw_idx.known_vocab)
                 if retrieval_mode == "Positional Exact Phrase":
                     res = pos_idx.search_phrase(q_toks)
                     st.info(f"Positional Index matched {len(res['doc_ids'])} document(s) in {res['time_us']} µs.")
@@ -3292,7 +3370,7 @@ with tab_preproc:
 # TAB 3: Phrase Query Processing: Biword vs Positional Index (Task C)
 # ===========================================================================
 with tab_phrase:
-    st.subheader("Biword Index vs Positional Index representation", anchor=False)
+    st.subheader("1. Biword Index vs Positional Index representation", anchor=False)
     bw_idx, pos_idx = _cached_phrase_indexes(
         active_docs, corpus_key, opt_lowercase, opt_stopwords, opt_hyphen, opt_norm
     )
@@ -3301,12 +3379,17 @@ with tab_phrase:
     with rep1:
         with st.container(border=True):
             st.markdown("**Biword index representation (`\"w1 w2\" -> [doc_ids]`)**")
-            b1, b2 = st.columns(2)
-            b1.metric("Unique biwords", bw_idx.num_biwords)
-            b2.metric("Build time", f"{bw_idx.build_time_ms:.2f} ms")
-            bw_filter = st.text_input("Filter biwords", placeholder="e.g., machine learning", key="bw_filter")
+            b1, b2, b3 = st.columns(3)
+            b1.metric("Unique biwords", f"{bw_idx.num_biwords:,}")
+            b2.metric("Total postings", f"{bw_idx.total_postings:,}")
+            b3.metric("Build time", f"{bw_idx.build_time_ms:.2f} ms")
+            bw_filter = st.text_input("Filter biwords", placeholder="e.g., machine learn", key="bw_filter")
             bw_rows = [
-                {"Biword": bw, "Doc Freq": len(dids), "Postings": str(dids)}
+                {
+                    "Biword": bw,
+                    "Doc Freq": len(dids),
+                    "Postings [doc_ids]": str(dids[:8]) + (" ..." if len(dids) > 8 else ""),
+                }
                 for bw, dids in bw_idx.postings.items()
                 if not bw_filter.strip() or bw_filter.lower() in bw
             ]
@@ -3315,24 +3398,68 @@ with tab_phrase:
     with rep2:
         with st.container(border=True):
             st.markdown("**Positional index representation (`term -> {doc_id: [positions]}`)**")
-            p1, p2 = st.columns(2)
-            p1.metric("Unique terms", pos_idx.vocab_size)
-            p2.metric("Total positions stored", pos_idx.total_positions)
+            p1, p2, p3 = st.columns(3)
+            p1.metric("Unique terms", f"{pos_idx.vocab_size:,}")
+            p2.metric("Total positions", f"{pos_idx.total_positions:,}")
+            p3.metric("Build time", f"{pos_idx.build_time_ms:.2f} ms")
             pos_filter = st.text_input("Filter positional terms", placeholder="e.g., retrieval", key="pos_filter")
             pos_rows = [
                 {
                     "Term": term,
                     "Doc Freq": len(d_map),
-                    "Postings {doc_id: [pos]}": str(dict(list(d_map.items())[:5]))
-                    + (" ..." if len(d_map) > 5 else ""),
+                    "Total Occ": sum(len(ps) for ps in d_map.values()),
+                    "Postings {doc_id: [pos]}": " | ".join(
+                        f"Doc {d}: {ps[:5]}" + ("..." if len(ps) > 5 else "")
+                        for d, ps in list(d_map.items())[:4]
+                    )
+                    + (" ..." if len(d_map) > 4 else ""),
                 }
                 for term, d_map in pos_idx.postings.items()
                 if not pos_filter.strip() or pos_filter.lower() in term
             ]
             st.dataframe(pd.DataFrame(pos_rows[:150]), width="stretch", height=220, hide_index=True)
 
-    st.divider()
-    st.subheader("Interactive phrase & proximity query comparison", anchor=False)
+    with st.expander("Structural comparison: Biword Index vs Positional Index", expanded=False):
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Aspect": "Index Key",
+                        "Biword Index": 'Consecutive word pair ("w1 w2")',
+                        "Positional Index": "Single normalized term (w)",
+                    },
+                    {
+                        "Aspect": "Stored Posting Value",
+                        "Biword Index": "Sorted list of doc IDs [d1, d2, ...]",
+                        "Positional Index": "Map {doc_id: [p1, p2, ...]} of token offsets",
+                    },
+                    {
+                        "Aspect": "Entries in Active Corpus",
+                        "Biword Index": f"{bw_idx.num_biwords:,} biwords ({bw_idx.total_postings:,} doc postings)",
+                        "Positional Index": f"{pos_idx.vocab_size:,} terms ({pos_idx.total_positions:,} positions)",
+                    },
+                    {
+                        "Aspect": "2-Word Phrase Exactness",
+                        "Biword Index": "Exact (direct dictionary lookup)",
+                        "Positional Index": "Exact (checks p2 = p1 + 1)",
+                    },
+                    {
+                        "Aspect": ">= 3-Word Phrase Exactness",
+                        "Biword Index": "Approximate (intersects overlapping biwords; false positives possible)",
+                        "Positional Index": "Exact (100% precision via p_{i+1} = p_i + 1)",
+                    },
+                    {
+                        "Aspect": "Proximity Search (NEAR/k)",
+                        "Biword Index": "Not supported",
+                        "Positional Index": "Supported directly via |p1 - p2| <= k",
+                    },
+                ]
+            ),
+            width="stretch",
+            hide_index=True,
+        )
+
+    st.subheader("2. Phrase query comparison: Biword vs Positional results", anchor=False)
 
     preset_phrases = suggest_sample_phrases(docs_by_id, bw_idx, pos_idx, active_config, limit=5)
     selected_preset = st.pills(
@@ -3346,24 +3473,40 @@ with tab_phrase:
         value=selected_preset or preset_phrases[0],
         key=f"phrase_query_input_{corpus_key}_{selected_preset}",
     )
-    phrase_tokens = preprocess_text(phrase_input, active_config)
+    phrase_tokens = preprocess_text(phrase_input, active_config, known_vocab=bw_idx.known_vocab)
 
     bw_res = bw_idx.search_phrase(phrase_tokens)
     pos_res = pos_idx.search_phrase(phrase_tokens)
+    bw_doc_count = len(bw_res["doc_ids"])
+    pos_doc_count = len(pos_res["doc_ids"])
     fp_ids = sorted(set(bw_res["doc_ids"]) - set(pos_res["doc_ids"]))
+    bw_precision_pct = f"{(pos_doc_count / bw_doc_count) * 100.0:.1f}%" if bw_doc_count > 0 else "—"
+
+    st.caption(
+        f"Preprocessed tokens: `{phrase_tokens}` | "
+        f"Biwords intersected: `{' AND '.join(bw_res['biwords_used']) if bw_res['biwords_used'] else '—'}`"
+    )
+    _render_color_grid_kpis(
+        [
+            ("Biword Hits", str(bw_doc_count)),
+            ("Positional Hits", str(pos_doc_count)),
+            ("Biword False Positives", str(len(fp_ids))),
+            ("Biword Precision", bw_precision_pct),
+        ]
+    )
 
     res_c1, res_c2 = st.columns(2, gap="medium")
     with res_c1:
         with st.container(border=True):
-            st.markdown("**Biword index query result**")
-            st.caption(f"Biwords intersected: `{' AND '.join(bw_res['biwords_used'])}` | Time: `{bw_res['time_us']} µs`")
-            st.metric("Documents returned (Biword)", len(bw_res["doc_ids"]))
+            st.markdown("**Query result using Biword Index**")
+            st.caption(f"{bw_res['note']} | Lookup time: `{bw_res['time_us']} µs`")
             if bw_res["doc_ids"]:
                 bw_table = [
                     {
                         "Doc ID": d_id,
                         "Filename": docs_by_id[d_id].filename,
-                        "Status": "FALSE POSITIVE" if d_id in fp_ids else "True Match",
+                        "Biwords Matched": ", ".join(f'"{b}"' for b in bw_res["biwords_used"]),
+                        "Accuracy Check": "FALSE POSITIVE" if d_id in fp_ids else "True Match",
                     }
                     for d_id in bw_res["doc_ids"]
                 ]
@@ -3373,9 +3516,8 @@ with tab_phrase:
 
     with res_c2:
         with st.container(border=True):
-            st.markdown("**Positional index query result**")
-            st.caption(f"Exact adjacent offset check (`pos_i + 1`) | Time: `{pos_res['time_us']} µs`")
-            st.metric("Documents returned (Positional)", len(pos_res["doc_ids"]))
+            st.markdown("**Query result using Positional Index**")
+            st.caption(f"Exact adjacent offset verification (`p_{{i+1}} = p_i + 1`) | Lookup time: `{pos_res['time_us']} µs`")
             if pos_res["doc_ids"]:
                 pos_table = []
                 for d_id in pos_res["doc_ids"]:
@@ -3385,6 +3527,7 @@ with tab_phrase:
                         {
                             "Doc ID": d_id,
                             "Filename": docs_by_id[d_id].filename,
+                            "Matches": len(positions),
                             "Start Positions": str(positions),
                             "Context Snippet": snippet,
                         }
@@ -3395,10 +3538,22 @@ with tab_phrase:
 
     if fp_ids:
         st.warning(
-            f"**False Positive Alert for `\"{phrase_input}\"`:** Biword Index returned {len(fp_ids)} false positive "
+            f"**False Positive Alert for `\"{phrase_input}\"`:** Biword Index returned **{len(fp_ids)}** false positive "
             f"document(s): {', '.join(f'Doc {d} ({docs_by_id[d].filename})' for d in fp_ids)}. "
-            "Each individual biword exists somewhere in those documents, but the words never appear consecutively together."
+            "Every constituent biword exists somewhere in the document, but never consecutively as one phrase."
         )
+        proof_rows: list[dict] = []
+        for fp_doc_id in fp_ids:
+            for comp_row in explain_biword_false_positive(pos_idx, fp_doc_id, phrase_tokens):
+                proof_rows.append(
+                    {
+                        "False Positive Doc": f"Doc {fp_doc_id} ({docs_by_id[fp_doc_id].filename})",
+                        **comp_row,
+                    }
+                )
+        if proof_rows:
+            st.markdown("**False-positive breakdown (separate non-consecutive positions in rejected document):**")
+            st.dataframe(pd.DataFrame(proof_rows), width="stretch", hide_index=True)
 
     with st.expander("Proximity query (Positional Index only: term1 NEAR/k term2)", expanded=False):
         px1, px2, px3 = st.columns(3)
@@ -3406,8 +3561,8 @@ with tab_phrase:
         prox_t1 = px1.text_input("First term", value=default_prox_parts[0], key=f"prox_t1_{corpus_key}")
         prox_t2 = px2.text_input("Second term", value=default_prox_parts[1], key=f"prox_t2_{corpus_key}")
         prox_k = px3.slider("Max word distance (k)", min_value=1, max_value=15, value=5, key="prox_k")
-        nt1 = preprocess_text(prox_t1, active_config)
-        nt2 = preprocess_text(prox_t2, active_config)
+        nt1 = preprocess_text(prox_t1, active_config, known_vocab=bw_idx.known_vocab)
+        nt2 = preprocess_text(prox_t2, active_config, known_vocab=bw_idx.known_vocab)
         if nt1 and nt2:
             prox_res = pos_idx.search_proximity(nt1[0], nt2[0], prox_k)
             st.caption(f"Matched {len(prox_res['doc_ids'])} document(s) within {prox_k} tokens ({prox_res['time_us']} µs).")
@@ -3427,25 +3582,51 @@ with tab_phrase:
                     hide_index=True,
                 )
 
-    st.divider()
-    st.subheader("Cases where Biword Index gives false positives & accuracy comparison", anchor=False)
+    st.subheader("3. Cases where Biword Index gives false positives", anchor=False)
     fp_findings = find_biword_false_positives(docs_by_id, bw_idx, pos_idx, active_config)
     if fp_findings:
         display_fps = [
             {k: v for k, v in row.items() if k != "False Positive IDs"}
             for row in fp_findings
         ]
-        st.dataframe(pd.DataFrame(display_fps), width="stretch", hide_index=True)
-    else:
-        st.info("No false positives detected among default 3-word phrases under current preprocessing settings.")
+        fp_df = pd.DataFrame(display_fps)
+        st.dataframe(fp_df, width="stretch", hide_index=True)
 
+        fp_melt = fp_df.melt(
+            id_vars=["Phrase Query"],
+            value_vars=["Biword Hits", "Positional Hits"],
+            var_name="Index Type",
+            value_name="Documents Returned",
+        )
+        fp_chart = (
+            alt.Chart(fp_melt)
+            .mark_bar()
+            .encode(
+                x=alt.X("Phrase Query:N", sort=None),
+                y=alt.Y("Documents Returned:Q"),
+                color="Index Type:N",
+                xOffset="Index Type:N",
+                tooltip=["Phrase Query", "Index Type", "Documents Returned"],
+            )
+            .properties(height=240, title="Biword over-retrieval vs Positional exact hits")
+        )
+        st.altair_chart(fp_chart, width="stretch")
+    else:
+        st.info("No false positives detected among candidate 3-word phrases under current preprocessing settings.")
+
+    st.subheader("4. Why Positional Index is more accurate & inferences", anchor=False)
+    total_fp_phrases = len(fp_findings)
     st.info(
         "**Why Positional Index gives more accurate phrase query results:**\n"
-        "1. A **Biword Index** only checks pairwise adjacency; for a phrase $w_1\\ w_2\\ w_3$, it intersects "
-        "`postings(\"w1 w2\")` and `postings(\"w2 w3\")`. Any document containing `\"w1 w2\"` in paragraph 1 and "
-        "`\"w2 w3\"` in paragraph 3 becomes a **false positive**.\n"
-        "2. A **Positional Index** stores exact integer word offsets per document and verifies $p_2 = p_1 + 1, p_3 = p_2 + 1, \\dots$, "
-        "yielding **100% precision (zero false positives)** for phrases of any length, plus support for `NEAR/k` proximity queries."
+        "1. **Structural limitation of Biword Index:** A Biword Index only records whether a 2-word pair occurs *somewhere* in a document. "
+        "For any phrase of 3 or more words ($w_1\\ w_2\\ w_3$), it decomposes the query into overlapping pairs (`postings(\"w1 w2\")` $\\cap$ `postings(\"w2 w3\")`) "
+        "without checking whether those pairs are adjacent—creating **false positives** whenever the biwords appear in separate sentences or paragraphs.\n"
+        "2. **Exact offset verification in Positional Index:** A Positional Index stores sorted token offsets per document and verifies "
+        "$p_2 = p_1 + 1,\\ p_3 = p_2 + 1,\\ \\dots$, achieving **100% phrase precision (zero false positives)** for phrases of any length "
+        "while also enabling **`NEAR/k` proximity search**.\n\n"
+        f"**Corpus Inferences:** On the active corpus (**{bw_idx.num_biwords:,} biwords** vs **{pos_idx.vocab_size:,} positional terms** storing "
+        f"**{pos_idx.total_positions:,} offsets**), auditing surfaced **{total_fp_phrases}** phrase query case(s) where the Biword Index "
+        "returned false positives that the Positional Index accurately filtered out."
     )
 
 
@@ -3512,11 +3693,14 @@ with tab_trees:
     st.dataframe(bench_df, width="stretch", hide_index=True)
 
     summary = bench_res["summary"]
-    k_a, k_b, k_c, k_d = st.columns(4)
-    k_a.metric("Avg BST Search (µs)", summary["avg_bst_search_us"])
-    k_b.metric("Avg B-Tree Search (µs)", summary["avg_btree_search_us"])
-    k_c.metric("Avg BST Retrieval (µs)", summary["avg_bst_retrieval_us"])
-    k_d.metric("Avg B-Tree Retrieval (µs)", summary["avg_btree_retrieval_us"])
+    _render_color_grid_kpis(
+        [
+            ("Avg BST Search (µs)", f"{summary['avg_bst_search_us']:.3f}"),
+            ("Avg B-Tree Search (µs)", f"{summary['avg_btree_search_us']:.3f}"),
+            ("Avg BST Retrieval (µs)", f"{summary['avg_bst_retrieval_us']:.3f}"),
+            ("Avg B-Tree Retrieval (µs)", f"{summary['avg_btree_retrieval_us']:.3f}"),
+        ]
+    )
 
     ch1, ch2 = st.columns(2, gap="medium")
     with ch1:
