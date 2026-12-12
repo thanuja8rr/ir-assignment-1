@@ -2917,6 +2917,21 @@ with st.sidebar:
         st.session_state["uploader_nonce"] += 1
         st.rerun()
 
+    with st.expander("Team members", icon=":material/group:", expanded=False):
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {"Reg No": "2025DA04111", "Name": "CHODAGAM THANUJA"},
+                    {"Reg No": "2025DA04111", "Name": "ATMURI BHANU PRAKASH"},
+                    {"Reg No": "2025DA04089", "Name": "CHETHI AKSHITHA"},
+                    {"Reg No": "2025DA04243", "Name": "YASASWI KOLACHANA"},
+                    {"Reg No": "2025DA04148", "Name": "SADASIVUNI PRADEEP CHANDRA"},
+                ]
+            ),
+            width="stretch",
+            hide_index=True,
+        )
+
 # Build active config & cached index
 active_config = PreprocessConfig(
     lowercase=opt_lowercase,

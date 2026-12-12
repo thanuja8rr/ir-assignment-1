@@ -5,6 +5,18 @@
 
 ---
 
+## Team Members
+
+| Reg No | Name |
+|---|---|
+| `2025DA04111` | CHODAGAM THANUJA |
+| `2025DA04111` | ATMURI BHANU PRAKASH |
+| `2025DA04089` | CHETHI AKSHITHA |
+| `2025DA04243` | YASASWI KOLACHANA |
+| `2025DA04148` | SADASIVUNI PRADEEP CHANDRA |
+
+---
+
 ## Project Structure
 
 ```text
