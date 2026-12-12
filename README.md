@@ -9,17 +9,11 @@
 
 ```text
 ir-assignment-dec13/
-├── app.py                     # Main Streamlit interactive front-end application
-├── file_parsers.py            # Multi-format parser (.txt, .pdf, .docx, .xlsx, .csv, .tsv, .md, .json, .html, .xml, .zip)
-├── ir_preprocessing.py        # Tokenization, lowercasing, hyphen handling, stop words, Porter stemmer, lemmatizer, inverted index, TF-IDF
-├── ir_indexes.py              # Biword index, Positional index, proximity search, false positive detector
-├── ir_trees.py                # Binary Search Tree (BST) and B-Tree dictionary implementations & benchmarks
-├── ir_tolerant.py             # Wildcard (Permuterm & K-Gram), Levenshtein Edit Distance, Spelling & Soundex Phonetic retrieval
-├── dataset/                   # 55 multi-format documents (15 .txt, 10 .pdf, 10 .docx, 10 .xlsx, 10 .csv)
-├── tests/test_ir_system.py    # Unit tests and Streamlit AppTest integration tests
-├── .streamlit/config.toml     # Streamlit theme configuration
+├── app.py                     # Self-contained Streamlit application (ingestion, preprocessing, indexes, trees, tolerant retrieval)
 ├── requirements.txt           # Python dependencies
-├── REPORT.md                  # Full assignment report with experimental tables, inferences & Virtual Lab notes
+├── dataset/                   # 55 multi-format documents (15 .txt, 10 .pdf, 10 .docx, 10 .xlsx, 10 .csv)
+├── demo_evidence/             # Screenshots / short screen recording of the running Streamlit application
+├── REPORT.pdf                 # Full assignment report with Virtual Lab implementation, experimental tables & inferences
 └── README.md                  # Setup and run instructions
 ```
 
@@ -40,7 +34,7 @@ ir-assignment-dec13/
    ```bash
    pip install -r requirements.txt
    ```
-   > **Offline / Minimal Environment Note:** `file_parsers.py` includes built-in pure-Python fallbacks for `.xlsx` and `.pdf`, and all NLP/IR modules (`PorterStemmer`, `MorphologicalLemmatizer`, `BTree`, `BinarySearchTree`, `PermutermIndex`, `KGramIndex`, `SoundexIndex`, `levenshtein_distance`) are pure Python with zero external corpus downloads required.
+   > **Offline / Minimal Environment Note:** `app.py` includes built-in pure-Python fallbacks for `.xlsx` and `.pdf`, and all NLP/IR components (`PorterStemmer`, `MorphologicalLemmatizer`, `BTree`, `BinarySearchTree`, `PermutermIndex`, `KGramIndex`, `SoundexIndex`, `levenshtein_distance`) are pure Python with zero external corpus downloads required.
 
 ---
 
@@ -53,12 +47,4 @@ streamlit run app.py
 If running on a remote Virtual Lab or headless browser, specify port/address as needed:
 ```bash
 streamlit run app.py --server.port 8501
-```
-
----
-
-## Running Automated Verification Tests
-
-```bash
-python -m unittest -v tests/test_ir_system.py
 ```
