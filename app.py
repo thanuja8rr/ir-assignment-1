@@ -3591,26 +3591,6 @@ with tab_phrase:
         ]
         fp_df = pd.DataFrame(display_fps)
         st.dataframe(fp_df, width="stretch", hide_index=True)
-
-        fp_melt = fp_df.melt(
-            id_vars=["Phrase Query"],
-            value_vars=["Biword Hits", "Positional Hits"],
-            var_name="Index Type",
-            value_name="Documents Returned",
-        )
-        fp_chart = (
-            alt.Chart(fp_melt)
-            .mark_bar()
-            .encode(
-                x=alt.X("Phrase Query:N", sort=None),
-                y=alt.Y("Documents Returned:Q"),
-                color="Index Type:N",
-                xOffset="Index Type:N",
-                tooltip=["Phrase Query", "Index Type", "Documents Returned"],
-            )
-            .properties(height=240, title="Biword over-retrieval vs Positional exact hits")
-        )
-        st.altair_chart(fp_chart, width="stretch")
     else:
         st.info("No false positives detected among candidate 3-word phrases under current preprocessing settings.")
 
