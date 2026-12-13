@@ -2921,11 +2921,11 @@ with st.sidebar:
         st.dataframe(
             pd.DataFrame(
                 [
-                    {"Reg No": "2025DA04111", "Name": "CHODAGAM THANUJA"},
-                    {"Reg No": "2025DA04111", "Name": "ATMURI BHANU PRAKASH"},
-                    {"Reg No": "2025DA04089", "Name": "CHETHI AKSHITHA"},
-                    {"Reg No": "2025DA04243", "Name": "YASASWI KOLACHANA"},
-                    {"Reg No": "2025DA04148", "Name": "SADASIVUNI PRADEEP CHANDRA"},
+                    {"Reg No": "2025DA04111", "Name": "CHODAGAM THANUJA", "Contribution": 100},
+                    {"Reg No": "2025DA04038", "Name": "ATMURI BHANU PRAKASH", "Contribution": 100},
+                    {"Reg No": "2025DA04089", "Name": "CHETHI AKSHITHA", "Contribution": 100},
+                    {"Reg No": "2025DA04243", "Name": "YASASWI KOLACHANA", "Contribution": 100},
+                    {"Reg No": "2025DA04148", "Name": "SADASIVUNI PRADEEP CHANDRA", "Contribution": 100},
                 ]
             ),
             width="stretch",

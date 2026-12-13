@@ -7,13 +7,13 @@
 
 ## Team Members
 
-| Reg No | Name |
-|---|---|
-| `2025DA04111` | CHODAGAM THANUJA |
-| `2025DA04111` | ATMURI BHANU PRAKASH |
-| `2025DA04089` | CHETHI AKSHITHA |
-| `2025DA04243` | YASASWI KOLACHANA |
-| `2025DA04148` | SADASIVUNI PRADEEP CHANDRA |
+| Reg No | Name | Contribution |
+|---|---|---:|
+| `2025DA04111` | CHODAGAM THANUJA | 100 |
+| `2025DA04038` | ATMURI BHANU PRAKASH | 100 |
+| `2025DA04089` | CHETHI AKSHITHA | 0 |
+| `2025DA04243` | YASASWI KOLACHANA | 100 |
+| `2025DA04148` | SADASIVUNI PRADEEP CHANDRA | 100 |
 
 ---
 
@@ -25,7 +25,7 @@ ir-assignment-dec13/
 ├── requirements.txt           # Python dependencies
 ├── dataset/                   # 55 multi-format documents (15 .txt, 10 .pdf, 10 .docx, 10 .xlsx, 10 .csv)
 ├── demo_evidence/             # Screenshots / short screen recording of the running Streamlit application
-├── REPORT.pdf                 # Full assignment report with Virtual Lab implementation, experimental tables & inferences
+├── REPORT.md                  # Full assignment report with Virtual Lab implementation, experimental tables & inferences
 └── README.md                  # Setup and run instructions
 ```
 
