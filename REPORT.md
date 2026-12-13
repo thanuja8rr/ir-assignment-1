@@ -155,3 +155,7 @@ The tolerant retrieval engine resolved **9/9 (100%)** imperfect test queries acr
 ## Virtual Lab Demo & Screenshot Evidence
 
 Corresponding live screenshots / screen recordings captured during execution in the BITS Virtual Lab are stored in the `demo_evidence/` directory.
+
+![Dataset Upload](image.png)
+![Document Collection](image-1.png)
+![Interactive End-to-End Search](<pic 3.png>)
