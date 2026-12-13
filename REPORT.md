@@ -17,7 +17,7 @@
 
 ---
 
-## 1. System Architecture
+## 1. System Architecture (Streamlit end-to-end workflow)
 
 The Information Retrieval system is implemented as a self-contained, single-file **Streamlit** web application (`app.py`) integrating pure-Python IR pipelines that execute all ingestion, preprocessing, indexing, retrieval, tree comparison, and tolerant retrieval tasks interactively without external NLP corpus downloads.
 
