@@ -3,6 +3,7 @@
 **Course:** BITS Pilani WILP — Information Retrieval (`AIMLCZG537 / DSECLZG537`, S1-26)  
 **Assignment:** Assignment 1 (End-to-End IR System in Streamlit)
 
+**Group: 23**
 ---
 
 ## Team Members
