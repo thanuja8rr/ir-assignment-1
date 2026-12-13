@@ -1,9 +1,10 @@
 # End-to-End Information Retrieval System (Streamlit)
 
 **Course:** BITS Pilani WILP — Information Retrieval (`AIMLCZG537 / DSECLZG537`, S1-26)  
-**Assignment:** Assignment 1 (End-to-End IR System in Streamlit)
+**Assignment:** Assignment 1 (End-to-End IR System in Streamlit)  
+**Group:** 23  
+**Live Streamlit App:** https://ir-assignment-1-group-23.streamlit.app/
 
-**Group: 23**
 ---
 
 ## Team Members
@@ -53,6 +54,9 @@ ir-assignment-dec13/
 
 ## Command to Run the App
 
+- **Live Deployed App:** https://ir-assignment-1-group-23.streamlit.app/
+
+Run locally or in the Virtual Lab:
 ```bash
 streamlit run app.py
 ```
