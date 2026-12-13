@@ -25,7 +25,7 @@ ir-assignment-dec13/
 ├── requirements.txt           # Python dependencies
 ├── dataset/                   # 55 multi-format documents (15 .txt, 10 .pdf, 10 .docx, 10 .xlsx, 10 .csv)
 ├── demo_evidence/             # Screenshots / short screen recording of the running Streamlit application
-├── REPORT.md                  # Full assignment report with Virtual Lab implementation, experimental tables & inferences
+├── REPORT.pdf                 # Full assignment report with Virtual Lab implementation, experimental tables & inferences
 └── README.md                  # Setup and run instructions
 ```
 
