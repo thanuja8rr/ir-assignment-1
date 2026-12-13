@@ -156,6 +156,26 @@ The tolerant retrieval engine resolved **9/9 (100%)** imperfect test queries acr
 
 Corresponding live screenshots / screen recordings captured during execution in the BITS Virtual Lab are stored in the `demo_evidence/` directory.
 
+### 1. Dataset Upload
 ![Dataset Upload](image.png)
+
+### 2. Document Collection
 ![Document Collection](image-1.png)
+
+### 3. Interactive End-to-End Search
 ![Interactive End-to-End Search](<pic 3.png>)
+
+### 4. Preprocessing Pipeline
+![Preprocessing Pipeline](image-2.png)
+
+### 5. Stemming vs Lemmatization
+![Stemming vs Lemmatization](image-3.png)
+
+### 6. Biword vs Positional Results
+![Biword vs Positional Results](image-4.png)
+
+### 7. Binary Search Tree vs B-Tree
+![Binary Search Tree vs B-Tree](image-5.png)
+
+### 8. Tolerant Retrieval
+![Tolerant Retrieval](image-6.png)
